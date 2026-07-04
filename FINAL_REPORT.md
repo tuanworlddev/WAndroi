@@ -79,3 +79,19 @@ checklist: clipboard both ways, a test notification, GPS in Google Maps.
 3. Audio streaming (scrcpy supports Opus; sockets already in place).
 4. GPX route playback for GPS simulation.
 5. Multi-touch gestures (pinch/zoom) on the embedded display.
+
+## v2.0 microVM density engine (this cycle)
+
+Implemented and verified the high-density engine from the Goal 2 research:
+
+- Linux microVM via Virtualization.framework, ad-hoc entitlement (no Apple
+  provisioning). Bundled VZ helper + reproducible Alpine guest (kernel +
+  virtio-module initramfs with networking).
+- `core/microvm.rs` full lifecycle + `core/container_android.rs` adb-over-TCP
+  bridge + Density Lab UI + 6 Tauri commands.
+- LIVE VERIFIED (incl. packaged .app): boots ~1.8 s, NAT IP with internet,
+  ~177-253 MB host RAM vs ~2.6 GB/emulator = ~17x lighter.
+- Android layer (Waydroid guest rootfs + image) is the documented remaining
+  gap; the whole host side that consumes it is shipped.
+
+See docs/research/containerized-android-microvm.md.

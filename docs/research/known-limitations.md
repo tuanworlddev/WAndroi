@@ -92,3 +92,18 @@ Living document — updated per phase. Last update: Phase 0 (2026-07-04).
     simulation is not implemented yet.
 22. **Clipboard sync** is text-only (scrcpy protocol limitation) and active
     only while at least one stream is running.
+
+## v2.0 microVM density engine
+
+23. **Density Lab launches Linux microVMs, not Android yet.** The microVM
+    engine (VZ + bundled Alpine guest) runs and networks today (~180-260 MB
+    RAM, ~2 s boot, 17x lighter than the emulator). Android-in-VM needs a
+    Waydroid guest rootfs + Android image (documented, host bridge ready).
+24. **VZ needs the virtualization entitlement.** The bundled `wandroid-vz`
+    helper carries an ad-hoc `com.apple.security.virtualization` entitlement
+    and keeps it through packaging — no Apple Developer provisioning needed
+    (verified). If a future signing step strips it, re-sign the helper with
+    resources/vz/build.sh's codesign line.
+25. **microVM GPU is software-rendered.** VZ exposes no virtio-gpu Venus
+    passthrough; Android-in-VM will use SwiftShader/llvmpipe (fine for
+    automation/density, not gaming).

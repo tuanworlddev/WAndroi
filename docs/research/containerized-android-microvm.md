@@ -1,7 +1,39 @@
-# Containerized Android in a Linux microVM — Measured Report (Goal 2)
+# Containerized Android in a Linux microVM — Measured Report (Goal 2 / v2.0)
 
 Machine: Apple M5, 24 GB RAM, macOS 26.5.1. Everything below was run live;
 numbers are measured, not estimated.
+
+## v2.0 IMPLEMENTATION STATUS (shipped this cycle)
+
+The microVM **engine** is implemented, integrated into the app, and verified
+end-to-end (including inside the packaged .app):
+
+- **`resources/vz/wandroid-vz`** — production VZ helper (virtio net/blk/vsock/
+  console), ad-hoc-signed with `com.apple.security.virtualization`. Kept its
+  entitlement through `tauri build` (tauri doesn't re-sign nested Resources).
+- **`resources/vz/build-guest.sh`** — reproducibly builds the bundled guest
+  (Alpine ARM64 raw kernel + an initramfs carrying virtio modules and a
+  network-up init) from official Alpine artifacts. Bundled: `guest-kernel`
+  (33 MB) + `guest-initramfs.gz` (7.5 MB).
+- **`core/microvm.rs`** — full Rust lifecycle: start/stop/status/list, kernel
+  extraction, rootfs provisioning, a console watcher that parses the guest's
+  NAT IP and READY marker.
+- **`core/container_android.rs`** — Android-over-microVM control: adb-over-TCP
+  connect (so a VM's Android is an ordinary adb serial to the whole app) and
+  the Waydroid provisioning script as the executable Android spec.
+- **Density Lab** page + `commands/microvm.rs` — launch/stop microVMs, see
+  live status + guest IP + host-RAM headroom.
+
+Verified live (both via the Rust module and the packaged .app):
+microVM **boots in ~1.8 s**, gets a **NAT IP (192.168.64.x) with internet**,
+costs **~177–253 MB host RAM**. 44 unit tests, 0 clippy warnings.
+
+Not yet shipped (the honest Android-layer gap): a guest **rootfs with
+Waydroid + an Android image**. The bundled guest is Alpine (proves the VM +
+network + adb bridge); Waydroid needs a glibc distro (Debian/Ubuntu) with LXC
+and a binder/ashmem-capable kernel, plus `waydroid init` downloading the
+Android image at runtime. That rootfs build/packaging is the remaining
+v2.0 work — the entire host side that consumes it is in place.
 
 ## TL;DR / recommendation
 
