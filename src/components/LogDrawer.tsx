@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { X } from "lucide-react";
 import { useApp } from "../store";
 
 const LEVEL_COLOR: Record<string, string> = {
@@ -26,7 +27,7 @@ export default function LogDrawer() {
           onClick={toggleLogDrawer}
           className="rounded px-1.5 text-xs text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800"
         >
-          ✕
+          <X className="size-3.5" />
         </button>
       </div>
       <div className="h-[calc(100%-2rem)] overflow-y-auto px-4 py-1 font-mono text-[11px] leading-5">

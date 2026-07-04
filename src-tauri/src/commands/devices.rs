@@ -131,12 +131,19 @@ pub async fn start_instance(app: AppHandle, id: String) -> Result<Instance> {
             .cloned()
             .unwrap_or_else(|| "host".into());
 
+        let show_window = state
+            .db
+            .get_settings()?
+            .get("native_window")
+            .map(|v| v == "true")
+            .unwrap_or(false);
         let pid = emulator_manager::spawn_emulator(
             &state.emulator_bin()?,
             &StartOptions {
                 avd_name: inst.avd_name.clone(),
                 gpu_mode,
                 port,
+                show_window,
             },
         )?;
 
@@ -441,12 +448,12 @@ pub fn ensure_sample_device(db: &crate::core::db::Db) -> Result<Option<Instance>
     };
 
     let existing: Vec<String> = avd::list_avds()?.into_iter().map(|a| a.name).collect();
-    let avd_name = avd::avd_name_from_display("My Device", &existing);
+    let avd_name = avd::avd_name_from_display("My Device 1", &existing);
     avd::create_avd(
         &avd_name,
         &AvdSpec {
             system_image: image.clone(),
-            display_name: "My Device".into(),
+            display_name: "My Device 1".into(),
             resolution_width: 1080,
             resolution_height: 1920,
             dpi: 420,
@@ -461,7 +468,7 @@ pub fn ensure_sample_device(db: &crate::core::db::Db) -> Result<Option<Instance>
         .and_then(|v| v.split('.').next())
         .and_then(|v| v.parse().ok());
     let instance = db.create_instance(&NewInstance {
-        name: "My Device".into(),
+        name: "My Device 1".into(),
         avd_name,
         android_version: api_level.map(|a| images::android_version_name(a).to_string()),
         api_level,
@@ -473,7 +480,7 @@ pub fn ensure_sample_device(db: &crate::core::db::Db) -> Result<Option<Instance>
         cpu_cores: 4,
     })?;
     db.update_setting("sample_device_created", "true")?;
-    log::info!(target: "setup", "created sample device \"My Device\" ({image})");
+    log::info!(target: "setup", "created sample device \"My Device 1\" ({image})");
     Ok(Some(instance))
 }
 

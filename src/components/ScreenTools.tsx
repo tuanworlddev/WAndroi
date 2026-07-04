@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { adb, errorMessage, notify } from "../api";
+import { Camera, Send, Video } from "lucide-react";
 import { Button, Spinner } from "./ui";
 
 /** Screenshot / recording / clipboard tools for a running instance. */
@@ -56,7 +57,13 @@ export default function ScreenTools({ instanceId }: { instanceId: string }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Button onClick={screenshot} disabled={busy !== null}>
-        {busy === "shot" ? <Spinner /> : "📷 Screenshot"}
+        {busy === "shot" ? (
+          <Spinner />
+        ) : (
+          <span className="flex items-center gap-1.5">
+            <Camera className="size-3.5" /> Screenshot
+          </span>
+        )}
       </Button>
       <Button
         onClick={() => record(30)}
@@ -68,7 +75,9 @@ export default function ScreenTools({ instanceId }: { instanceId: string }) {
             <Spinner /> Recording…
           </span>
         ) : (
-          "⏺ Record 30 s"
+          <span className="flex items-center gap-1.5">
+            <Video className="size-3.5" /> Record 30 s
+          </span>
         )}
       </Button>
       <span className="flex items-center gap-1.5">
@@ -81,7 +90,7 @@ export default function ScreenTools({ instanceId }: { instanceId: string }) {
           title="Sent via adb input; ASCII only, ~100-300 ms latency"
         />
         <Button onClick={sendText} disabled={busy !== null || !text}>
-          Send
+          <Send className="size-3.5" />
         </Button>
       </span>
 

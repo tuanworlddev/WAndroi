@@ -80,6 +80,7 @@ fn main() {
             avd_name: AVD.into(),
             gpu_mode: "host".into(),
             port,
+            show_window: false,
         },
     )
     .expect("spawn emulator");

@@ -55,7 +55,14 @@ export default function CreateDeviceModal({
   const [images, setImages] = useState<SystemImage[] | null>(null);
   const [imagesError, setImagesError] = useState<string | null>(null);
 
-  const [name, setName] = useState("My Device");
+  const instances = useApp((s) => s.instances);
+  const [name, setName] = useState(() => {
+    // Sequential default: "My Device N" (next free number).
+    let n = 1;
+    const taken = new Set(instances.map((i) => i.name));
+    while (taken.has(`My Device ${n}`)) n++;
+    return `My Device ${n}`;
+  });
   const [image, setImage] = useState<string>("");
   const [preset, setPreset] = useState(0);
   const [width, setWidth] = useState(1080);

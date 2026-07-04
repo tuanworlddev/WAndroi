@@ -45,8 +45,8 @@ export default function SetupWizard() {
               files, and take screenshots — all from one dashboard.
             </p>
             <p className="text-sm text-gray-600 dark:text-gray-300">
-              The Android screen opens in the emulator's own window; WAndroid is
-              your control panel.
+              Devices run in the background — their screens stream straight into
+              WAndroid's Display tab with near-native input latency.
             </p>
             <p className="text-xs text-gray-400">
               Everything Android needs ships inside WAndroid — no Android
@@ -77,7 +77,7 @@ export default function SetupWizard() {
               downloads it for you (about 1.5–2.5 GB).
             </p>
             <Button variant="primary" onClick={() => setShowCreate(true)}>
-              ＋ Create device
+              Create device
             </Button>
             {showCreate && (
               <CreateDeviceModal

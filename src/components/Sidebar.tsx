@@ -1,16 +1,27 @@
+import {
+  LayoutDashboard,
+  Smartphone,
+  MonitorPlay,
+  Package,
+  FolderOpen,
+  Gamepad2,
+  ScrollText,
+  Settings as SettingsIcon,
+  type LucideIcon,
+} from "lucide-react";
 import { useApp } from "../store";
 import type { Page } from "../types";
 import StatusDot from "./StatusDot";
 
-const NAV: { page: Page; label: string; icon: string }[] = [
-  { page: "dashboard", label: "Dashboard", icon: "▦" },
-  { page: "instances", label: "Instances", icon: "▤" },
-  { page: "display", label: "Display", icon: "📺" },
-  { page: "apps", label: "Apps", icon: "◱" },
-  { page: "files", label: "Files", icon: "🗀" },
-  { page: "gamepad", label: "Game UX", icon: "🎮" },
-  { page: "logs", label: "Logs", icon: "≣" },
-  { page: "settings", label: "Settings", icon: "⚙" },
+const NAV: { page: Page; label: string; icon: LucideIcon }[] = [
+  { page: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { page: "instances", label: "Instances", icon: Smartphone },
+  { page: "display", label: "Display", icon: MonitorPlay },
+  { page: "apps", label: "Apps", icon: Package },
+  { page: "files", label: "Files", icon: FolderOpen },
+  { page: "gamepad", label: "Game UX", icon: Gamepad2 },
+  { page: "logs", label: "Logs", icon: ScrollText },
+  { page: "settings", label: "Settings", icon: SettingsIcon },
 ];
 
 export default function Sidebar() {
@@ -41,7 +52,7 @@ export default function Sidebar() {
                 : "text-gray-600 hover:bg-gray-50 dark:text-gray-400 dark:hover:bg-gray-800/60"
             }`}
           >
-            <span className="w-4 text-center text-xs">{item.icon}</span>
+            <item.icon className="size-4 shrink-0" strokeWidth={1.8} />
             {item.label}
           </button>
         ))}

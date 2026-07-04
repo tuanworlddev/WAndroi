@@ -10,6 +10,14 @@ import {
   notify,
   type StreamPacket,
 } from "../api";
+import {
+  ChevronLeft,
+  Circle,
+  Square,
+  Bell,
+  Expand,
+  Maximize,
+} from "lucide-react";
 import { Button, Spinner } from "./ui";
 
 /** Android keycodes for non-printable keys (printable text goes as text). */
@@ -286,14 +294,14 @@ export default function EmbeddedDisplay({
               onClick={() => control("back")}
               title="Back"
             >
-              ◁
+              <ChevronLeft className="size-4" />
             </Button>
             <Button
               variant="ghost"
               onClick={() => control("home")}
               title="Home"
             >
-              ○
+              <Circle className="size-3.5" />
             </Button>
             {onExpand && (
               <Button
@@ -301,7 +309,7 @@ export default function EmbeddedDisplay({
                 onClick={onExpand}
                 title="Show this device on its own"
               >
-                ⤢
+                <Expand className="size-4" />
               </Button>
             )}
             <Button
@@ -309,7 +317,7 @@ export default function EmbeddedDisplay({
               onClick={toggleFullscreen}
               title="Fullscreen"
             >
-              ⛶
+              <Maximize className="size-4" />
             </Button>
           </div>
         </div>
@@ -356,28 +364,28 @@ export default function EmbeddedDisplay({
               onClick={() => control("back")}
               title="Back"
             >
-              ◁
+              <ChevronLeft className="size-4" />
             </Button>
             <Button
               variant="ghost"
               onClick={() => control("home")}
               title="Home"
             >
-              ○
+              <Circle className="size-3.5" />
             </Button>
             <Button
               variant="ghost"
               onClick={() => control("app_switch")}
               title="Recent apps"
             >
-              ▢
+              <Square className="size-3.5" />
             </Button>
             <Button
               variant="ghost"
               onClick={() => control("notifications")}
               title="Notifications"
             >
-              ▽
+              <Bell className="size-4" />
             </Button>
           </div>
           <div className="flex items-center gap-3">
@@ -391,7 +399,7 @@ export default function EmbeddedDisplay({
               onClick={toggleFullscreen}
               title="Fullscreen"
             >
-              ⛶
+              <Maximize className="size-4" />
             </Button>
           </div>
         </div>

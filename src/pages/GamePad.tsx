@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { KeyMapping, KeymapProfile } from "../types";
 import { adb, sendSwipe, sendTouch, errorMessage, notify } from "../api";
 import { Card, Button, EmptyState, Spinner } from "../components/ui";
+import { Gamepad2, Keyboard, Play, Plus, Crosshair, X } from "lucide-react";
 import InstanceSelector from "../components/InstanceSelector";
 
 /** Profile-level validation: returns human-readable problems (empty = valid). */
@@ -28,7 +29,7 @@ export function validateProfile(profile: KeymapProfile): string[] {
       (m) => m.kind === "swipe" && (m.x2 === null || m.y2 === null),
     )
   )
-    problems.push("Swipe mappings need a target point (use ⌖)");
+    problems.push("Swipe mappings need a target point (use the crosshair)");
   return problems;
 }
 
@@ -276,7 +277,9 @@ export default function GamePad() {
                 }
               }}
             >
-              ＋ New profile
+              <span className="flex items-center justify-center gap-1.5">
+                <Plus className="size-3.5" /> New profile
+              </span>
             </Button>
           </div>
         </Card>
@@ -284,7 +287,7 @@ export default function GamePad() {
         {!profile ? (
           <Card>
             <EmptyState
-              icon="🎮"
+              icon={<Gamepad2 />}
               title="No profile selected"
               hint="Create a profile to map keyboard keys to screen taps and swipes."
             />
@@ -393,7 +396,9 @@ export default function GamePad() {
                   }))
                 }
               >
-                ＋ Add mapping
+                <span className="flex items-center gap-1.5">
+                  <Plus className="size-3.5" /> Add mapping
+                </span>
               </Button>
               <Button
                 onClick={() =>
@@ -417,13 +422,15 @@ export default function GamePad() {
                       .catch((e) => notify("error", errorMessage(e)))
                   }
                 >
-                  ▶ Launch app
+                  <span className="flex items-center gap-1.5">
+                    <Play className="size-3.5" /> Launch app
+                  </span>
                 </Button>
               )}
             </div>
 
             {profile.mappings.length === 0 ? (
-              <EmptyState icon="⌨" title="No mappings yet" />
+              <EmptyState icon={<Keyboard />} title="No mappings yet" />
             ) : (
               <table className="w-full text-xs">
                 <thead>
@@ -490,7 +497,7 @@ export default function GamePad() {
                           onClick={() => startCapture(m.id, "primary")}
                           title="Pick on screenshot"
                         >
-                          ⌖
+                          <Crosshair className="inline size-3.5" />
                         </button>
                       </td>
                       <td className="py-1 pr-2 whitespace-nowrap">
@@ -502,7 +509,7 @@ export default function GamePad() {
                               onClick={() => startCapture(m.id, "secondary")}
                               title="Pick on screenshot"
                             >
-                              ⌖
+                              <Crosshair className="inline size-3.5" />
                             </button>
                           </>
                         ) : (
@@ -542,7 +549,7 @@ export default function GamePad() {
                             }))
                           }
                         >
-                          ✕
+                          <X className="inline size-3.5" />
                         </button>
                       </td>
                     </tr>

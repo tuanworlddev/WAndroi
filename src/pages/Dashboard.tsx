@@ -1,5 +1,6 @@
 import { useApp, runningCount } from "../store";
 import { Card, Button, EmptyState } from "../components/ui";
+import { Smartphone } from "lucide-react";
 import StatusDot from "../components/StatusDot";
 import SetupCard from "../components/SetupCard";
 
@@ -51,7 +52,7 @@ export default function Dashboard() {
       >
         {instances.length === 0 ? (
           <EmptyState
-            icon="▤"
+            icon={<Smartphone />}
             title="No devices yet"
             hint="Create your first Android device to get started."
             action={

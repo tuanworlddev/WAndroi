@@ -5,7 +5,6 @@ import {
   startInstance,
   stopInstance,
   forceStopInstance,
-  stopAllInstances,
   deleteDevice,
   cloneDevice,
   getHostResources,
@@ -14,12 +13,34 @@ import {
   errorMessage,
   notify,
 } from "../api";
+import {
+  Camera,
+  Copy,
+  MapPin,
+  MonitorPlay,
+  MoreHorizontal,
+  Play,
+  Plus,
+  RotateCw,
+  Smartphone,
+  Square,
+  Trash2,
+  X,
+} from "lucide-react";
 import { Card, Button, EmptyState, Spinner } from "../components/ui";
 import StatusDot from "../components/StatusDot";
 import CreateDeviceModal from "../components/CreateDeviceModal";
 import ScreenTools from "../components/ScreenTools";
 
-function InstanceRow({ inst }: { inst: Instance }) {
+function InstanceRow({
+  inst,
+  checked,
+  onToggle,
+}: {
+  inst: Instance;
+  checked: boolean;
+  onToggle: () => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -54,13 +75,20 @@ function InstanceRow({ inst }: { inst: Instance }) {
       await startInstance(inst.id);
       notify(
         "info",
-        `Starting "${inst.name}" — the emulator opens in its own window`,
+        `Starting "${inst.name}" — open the Display tab to see the screen`,
       );
     });
 
   return (
     <li className="py-2.5">
       <div className="flex items-center gap-3">
+        <input
+          type="checkbox"
+          className="size-3.5 accent-emerald-600"
+          checked={checked}
+          onChange={onToggle}
+          title="Select for bulk start/stop"
+        />
         <StatusDot status={inst.status} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 text-sm font-medium">
@@ -86,7 +114,13 @@ function InstanceRow({ inst }: { inst: Instance }) {
         <div className="flex items-center gap-1.5">
           {inst.status === "stopped" || inst.status === "error" ? (
             <Button variant="primary" onClick={start} disabled={busy}>
-              {busy ? <Spinner /> : "Start"}
+              {busy ? (
+                <Spinner />
+              ) : (
+                <span className="flex items-center gap-1.5">
+                  <Play className="size-3.5" /> Start
+                </span>
+              )}
             </Button>
           ) : (
             <Button
@@ -95,7 +129,13 @@ function InstanceRow({ inst }: { inst: Instance }) {
               }
               disabled={busy}
             >
-              {busy ? <Spinner /> : "Stop"}
+              {busy ? (
+                <Spinner />
+              ) : (
+                <span className="flex items-center gap-1.5">
+                  <Square className="size-3.5" /> Stop
+                </span>
+              )}
             </Button>
           )}
           {inst.status === "running" && (
@@ -108,7 +148,9 @@ function InstanceRow({ inst }: { inst: Instance }) {
                 }}
                 title="Open the embedded display (low-latency)"
               >
-                📺 Display
+                <span className="flex items-center gap-1.5">
+                  <MonitorPlay className="size-3.5" /> Display
+                </span>
               </Button>
               <Button
                 onClick={() =>
@@ -118,8 +160,9 @@ function InstanceRow({ inst }: { inst: Instance }) {
                   }, `Restarting "${inst.name}"`)
                 }
                 disabled={busy}
+                title="Restart"
               >
-                Restart
+                <RotateCw className="size-3.5" />
               </Button>
             </>
           )}
@@ -128,7 +171,7 @@ function InstanceRow({ inst }: { inst: Instance }) {
             onClick={() => setShowAdvanced((v) => !v)}
             title="Advanced"
           >
-            ⋯
+            <MoreHorizontal className="size-4" />
           </Button>
         </div>
       </div>
@@ -168,14 +211,18 @@ function InstanceRow({ inst }: { inst: Instance }) {
               disabled={busy}
               title="Send a GPS fix to the emulator (emulator-only feature)"
             >
-              📍 Set location
+              <span className="flex items-center gap-1">
+                <MapPin className="size-3.5" /> Set location
+              </span>
             </Button>
             <Button
               onClick={() => act(() => openCamera(inst.id), "Camera opened")}
               disabled={busy}
               title="Opens the camera app (emulator virtual scene)"
             >
-              📷 Camera
+              <span className="flex items-center gap-1">
+                <Camera className="size-3.5" /> Camera
+              </span>
             </Button>
           </div>
         </div>
@@ -200,7 +247,9 @@ function InstanceRow({ inst }: { inst: Instance }) {
                     : undefined
                 }
               >
-                Clone
+                <span className="flex items-center gap-1">
+                  <Copy className="size-3.5" /> Clone
+                </span>
               </Button>
             ) : (
               <span className="flex items-center gap-1.5">
@@ -230,7 +279,9 @@ function InstanceRow({ inst }: { inst: Instance }) {
                 >
                   OK
                 </Button>
-                <Button onClick={() => setCloneName(null)}>✕</Button>
+                <Button onClick={() => setCloneName(null)}>
+                  <X className="size-3.5" />
+                </Button>
               </span>
             )}
             {(inst.status === "booting" || inst.status === "error") && (
@@ -253,7 +304,9 @@ function InstanceRow({ inst }: { inst: Instance }) {
                 onClick={() => setConfirmDelete(true)}
                 disabled={busy}
               >
-                Delete
+                <span className="flex items-center gap-1">
+                  <Trash2 className="size-3.5" /> Delete
+                </span>
               </Button>
             ) : (
               <span className="flex items-center gap-1.5">
@@ -283,27 +336,96 @@ function InstanceRow({ inst }: { inst: Instance }) {
 export default function Instances() {
   const { instances, sdkStatus } = useApp();
   const [showCreate, setShowCreate] = useState(false);
-  const anyActive = instances.some(
-    (i) => i.status === "running" || i.status === "booting",
-  );
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+
+  const selectedInstances = instances.filter((i) => selected.has(i.id));
+  const allSelected =
+    instances.length > 0 && instances.every((i) => selected.has(i.id));
+
+  const toggle = (id: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const toggleAll = () =>
+    setSelected(allSelected ? new Set() : new Set(instances.map((i) => i.id)));
+
+  const bulkStart = async () => {
+    const targets = selectedInstances.filter(
+      (i) => i.status === "stopped" || i.status === "error",
+    );
+    if (targets.length === 0) return;
+    // One combined resource check for the whole batch.
+    try {
+      const res = await getHostResources();
+      const extra = targets.reduce((sum, i) => sum + i.ram_mb + 1024, 0);
+      if (res.reserved_ram_mb + extra > res.total_ram_mb * 0.7) {
+        const ok = window.confirm(
+          `Starting ${targets.length} device(s) would reserve about ${Math.round((res.reserved_ram_mb + extra) / 1024)} GB of your ${Math.round(res.total_ram_mb / 1024)} GB RAM. The system may become slow. Start anyway?`,
+        );
+        if (!ok) return;
+      }
+    } catch {
+      /* resource check is advisory */
+    }
+    setBulkBusy(true);
+    for (const inst of targets) {
+      try {
+        await startInstance(inst.id);
+      } catch (e) {
+        notify("error", `${inst.name}: ${errorMessage(e)}`);
+      }
+    }
+    setBulkBusy(false);
+    notify(
+      "info",
+      `Starting ${targets.length} device(s) — see the Display tab`,
+    );
+  };
+
+  const bulkStop = async () => {
+    const targets = selectedInstances.filter(
+      (i) => i.status === "running" || i.status === "booting",
+    );
+    if (targets.length === 0) return;
+    setBulkBusy(true);
+    for (const inst of targets) {
+      try {
+        await stopInstance(inst.id);
+      } catch (e) {
+        notify("error", `${inst.name}: ${errorMessage(e)}`);
+      }
+    }
+    setBulkBusy(false);
+    notify("success", `Stopped ${targets.length} device(s)`);
+  };
 
   return (
     <div className="mx-auto max-w-5xl space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="text-lg font-semibold">Instances</h1>
         <div className="flex gap-2">
-          {anyActive && (
-            <Button
-              onClick={() => {
-                if (window.confirm("Stop all running instances?")) {
-                  stopAllInstances().catch((e) =>
-                    notify("error", errorMessage(e)),
-                  );
-                }
-              }}
-            >
-              Stop all
-            </Button>
+          {selected.size > 0 && (
+            <>
+              <Button onClick={bulkStart} disabled={bulkBusy}>
+                {bulkBusy ? (
+                  <Spinner />
+                ) : (
+                  <span className="flex items-center gap-1.5">
+                    <Play className="size-3.5" /> Start ({selected.size})
+                  </span>
+                )}
+              </Button>
+              <Button onClick={bulkStop} disabled={bulkBusy}>
+                <span className="flex items-center gap-1.5">
+                  <Square className="size-3.5" /> Stop ({selected.size})
+                </span>
+              </Button>
+            </>
           )}
           <Button
             variant="primary"
@@ -312,10 +434,12 @@ export default function Instances() {
             title={
               sdkStatus?.ready
                 ? undefined
-                : "Android SDK is not ready — see Settings"
+                : "The Android runtime is not ready — see Settings"
             }
           >
-            ＋ Create device
+            <span className="flex items-center gap-1.5">
+              <Plus className="size-3.5" /> Create device
+            </span>
           </Button>
         </div>
       </div>
@@ -323,9 +447,9 @@ export default function Instances() {
       <Card>
         {instances.length === 0 ? (
           <EmptyState
-            icon="▤"
+            icon={<Smartphone />}
             title="No devices yet"
-            hint="Devices are official Android Emulator AVDs managed by WAndroid. The Android screen opens in the emulator's own window."
+            hint="Devices run headless — their screens live in the Display tab."
             action={
               <Button
                 variant="primary"
@@ -337,11 +461,27 @@ export default function Instances() {
             }
           />
         ) : (
-          <ul className="divide-y divide-gray-100 dark:divide-gray-800">
-            {instances.map((inst) => (
-              <InstanceRow key={inst.id} inst={inst} />
-            ))}
-          </ul>
+          <>
+            <label className="flex items-center gap-2 border-b border-gray-100 pb-2 text-xs text-gray-500 dark:border-gray-800">
+              <input
+                type="checkbox"
+                className="size-3.5 accent-emerald-600"
+                checked={allSelected}
+                onChange={toggleAll}
+              />
+              Select all ({instances.length})
+            </label>
+            <ul className="divide-y divide-gray-100 dark:divide-gray-800">
+              {instances.map((inst) => (
+                <InstanceRow
+                  key={inst.id}
+                  inst={inst}
+                  checked={selected.has(inst.id)}
+                  onToggle={() => toggle(inst.id)}
+                />
+              ))}
+            </ul>
+          </>
         )}
       </Card>
 

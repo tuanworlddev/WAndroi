@@ -33,6 +33,9 @@ pub struct StartOptions {
     pub avd_name: String,
     pub gpu_mode: String, // "host" | "swiftshader_indirect" | "auto"
     pub port: u16,
+    /// Headless by default — the embedded Display view is the screen.
+    /// A native window can be re-enabled in Settings (debugging, fallback).
+    pub show_window: bool,
 }
 
 /// Spawn the emulator detached, in its own window. Returns the child PID.
@@ -49,20 +52,24 @@ pub fn spawn_emulator(emulator_path: &str, opts: &StartOptions) -> Result<u32> {
 
     let sdk = super::paths::sdk_dir();
     let port_str = opts.port.to_string();
+    let mut args = vec![
+        "-avd",
+        &opts.avd_name,
+        "-port",
+        &port_str,
+        "-gpu",
+        &opts.gpu_mode,
+        "-no-snapshot",
+        "-no-boot-anim",
+    ];
+    if !opts.show_window {
+        args.push("-no-window");
+    }
     let mut child = Command::new(emulator_path)
         .env("ANDROID_HOME", &sdk)
         .env("ANDROID_SDK_ROOT", &sdk)
         .env("ANDROID_AVD_HOME", super::paths::avd_home())
-        .args([
-            "-avd",
-            &opts.avd_name,
-            "-port",
-            &port_str,
-            "-gpu",
-            &opts.gpu_mode,
-            "-no-snapshot",
-            "-no-boot-anim",
-        ])
+        .args(&args)
         .stdout(Stdio::from(log_file))
         .stderr(Stdio::from(log_err))
         .stdin(Stdio::null())

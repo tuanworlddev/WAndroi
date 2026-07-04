@@ -1,3 +1,4 @@
+import { Activity } from "lucide-react";
 import { useApp, runningCount } from "../store";
 
 export default function TopBar() {
@@ -37,7 +38,9 @@ export default function TopBar() {
         onClick={toggleLogDrawer}
         className="rounded-lg px-2.5 py-1 text-xs text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800"
       >
-        ≣ Activity
+        <span className="flex items-center gap-1.5">
+          <Activity className="size-3.5" /> Activity
+        </span>
       </button>
     </header>
   );

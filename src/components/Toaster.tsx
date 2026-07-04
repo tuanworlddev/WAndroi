@@ -1,3 +1,4 @@
+import { Check, Info, X } from "lucide-react";
 import { useApp } from "../store";
 
 const KIND_STYLES = {
@@ -7,9 +8,9 @@ const KIND_STYLES = {
 };
 
 const KIND_ICON = {
-  success: <span className="text-emerald-500">✓</span>,
-  error: <span className="text-red-500">✕</span>,
-  info: <span className="text-gray-400">ℹ</span>,
+  success: <Check className="size-3.5 text-emerald-500" />,
+  error: <X className="size-3.5 text-red-500" />,
+  info: <Info className="size-3.5 text-gray-400" />,
 };
 
 export default function Toaster() {

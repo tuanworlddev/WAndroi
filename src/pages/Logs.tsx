@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import type { OperationRecord } from "../types";
 import { getOperationHistory, errorMessage, notify } from "../api";
+import { ScrollText, TerminalSquare } from "lucide-react";
 import { Card, Button, EmptyState, Spinner } from "../components/ui";
 
 interface ParsedLog {
@@ -111,7 +112,7 @@ export default function Logs() {
       <div className="grid grid-cols-[1fr_300px] gap-4">
         <Card title={`Application log (${visible.length})`}>
           {visible.length === 0 ? (
-            <EmptyState icon="≣" title="No matching log entries" />
+            <EmptyState icon={<ScrollText />} title="No matching log entries" />
           ) : (
             <div className="max-h-[60vh] overflow-y-auto font-mono text-[11px] leading-5">
               {visible.map((l, i) => (
@@ -138,7 +139,7 @@ export default function Logs() {
 
         <Card title="Recent operations">
           {history.length === 0 ? (
-            <EmptyState icon="⌘" title="No operations yet" />
+            <EmptyState icon={<TerminalSquare />} title="No operations yet" />
           ) : (
             <ul className="max-h-[60vh] space-y-1.5 overflow-y-auto">
               {[...history].reverse().map((op) => (

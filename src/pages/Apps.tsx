@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { InstalledApp } from "../types";
 import { adb, errorMessage, notify } from "../api";
+import { Package, RefreshCw } from "lucide-react";
 import { Card, Button, EmptyState, Spinner } from "../components/ui";
 import InstanceSelector from "../components/InstanceSelector";
 
@@ -160,7 +161,7 @@ export default function Apps() {
       {!instanceId ? (
         <Card>
           <EmptyState
-            icon="◱"
+            icon={<Package />}
             title="No running device"
             hint="Start a device on the Instances page to manage its apps."
           />
@@ -173,7 +174,8 @@ export default function Apps() {
                 <div>
                   <div className="text-sm font-medium">Google Play Store</div>
                   <div className="text-xs text-gray-400">
-                    Sign in with your Google account inside the emulator window
+                    Sign in with your Google account on the device screen
+                    (Display tab)
                   </div>
                 </div>
                 <Button
@@ -214,7 +216,7 @@ export default function Apps() {
             title={`Installed apps${apps ? ` (${apps.length})` : ""}`}
             actions={
               <Button onClick={refresh} disabled={loading}>
-                {loading ? <Spinner /> : "Refresh"}
+                {loading ? <Spinner /> : <RefreshCw className="size-3.5" />}
               </Button>
             }
           >
@@ -224,7 +226,7 @@ export default function Apps() {
               </div>
             ) : apps.length === 0 ? (
               <EmptyState
-                icon="◱"
+                icon={<Package />}
                 title="No user apps installed"
                 hint="Install an APK or get apps from the Play Store."
               />

@@ -2,6 +2,18 @@ import { useCallback, useEffect, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type { RemoteFile } from "../types";
 import { adb, errorMessage, notify } from "../api";
+import {
+  Download,
+  File,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  Pencil,
+  RefreshCw,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
 import { Card, Button, EmptyState, Spinner } from "../components/ui";
 import InstanceSelector from "../components/InstanceSelector";
 
@@ -109,7 +121,7 @@ export default function Files() {
       {!instanceId ? (
         <Card>
           <EmptyState
-            icon="🗀"
+            icon={<FolderOpen />}
             title="No running device"
             hint="Start a device on the Instances page to browse its files."
           />
@@ -120,7 +132,9 @@ export default function Files() {
           actions={
             <>
               <Button onClick={upload} disabled={busy}>
-                ↑ Upload
+                <span className="flex items-center gap-1.5">
+                  <Upload className="size-3.5" /> Upload
+                </span>
               </Button>
               <Button
                 onClick={() =>
@@ -139,10 +153,12 @@ export default function Files() {
                 }
                 disabled={busy}
               >
-                ＋ Folder
+                <span className="flex items-center gap-1.5">
+                  <FolderPlus className="size-3.5" /> Folder
+                </span>
               </Button>
               <Button onClick={refresh} disabled={loading}>
-                {loading ? <Spinner /> : "Refresh"}
+                {loading ? <Spinner /> : <RefreshCw className="size-3.5" />}
               </Button>
             </>
           }
@@ -190,13 +206,17 @@ export default function Files() {
               <Spinner /> Loading…
             </div>
           ) : files.length === 0 ? (
-            <EmptyState icon="🗀" title="Empty folder" />
+            <EmptyState icon={<FolderOpen />} title="Empty folder" />
           ) : (
             <ul className="divide-y divide-gray-100 dark:divide-gray-800">
               {files.map((file) => (
                 <li key={file.path} className="flex items-center gap-3 py-1.5">
-                  <span className="w-5 text-center text-sm opacity-60">
-                    {file.is_dir ? "🗀" : "🗎"}
+                  <span className="w-5 opacity-60">
+                    {file.is_dir ? (
+                      <Folder className="size-4" />
+                    ) : (
+                      <File className="size-4" />
+                    )}
                   </span>
                   {renaming?.from === file.path ? (
                     <span className="flex flex-1 items-center gap-1.5">
@@ -233,7 +253,9 @@ export default function Files() {
                       >
                         OK
                       </Button>
-                      <Button onClick={() => setRenaming(null)}>✕</Button>
+                      <Button onClick={() => setRenaming(null)}>
+                        <X className="size-3.5" />
+                      </Button>
                     </span>
                   ) : (
                     <>
@@ -262,7 +284,7 @@ export default function Files() {
                             disabled={busy}
                             title="Download to Mac"
                           >
-                            ↓
+                            <Download className="size-3.5" />
                           </Button>
                         )}
                         <Button
@@ -273,7 +295,7 @@ export default function Files() {
                           disabled={busy}
                           title="Rename"
                         >
-                          ✎
+                          <Pencil className="size-3.5" />
                         </Button>
                         <Button
                           variant="ghost"
@@ -292,7 +314,7 @@ export default function Files() {
                           disabled={busy}
                           title="Delete"
                         >
-                          🗑
+                          <Trash2 className="size-3.5" />
                         </Button>
                       </div>
                     </>

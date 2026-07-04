@@ -59,14 +59,14 @@ export function EmptyState({
   hint,
   action,
 }: {
-  icon: string;
+  icon: ReactNode;
   title: string;
   hint?: string;
   action?: ReactNode;
 }) {
   return (
     <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
-      <div className="text-3xl opacity-40">{icon}</div>
+      <div className="opacity-40 [&_svg]:size-8">{icon}</div>
       <div className="text-sm font-medium text-gray-600 dark:text-gray-300">
         {title}
       </div>

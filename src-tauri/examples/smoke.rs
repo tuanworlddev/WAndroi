@@ -80,7 +80,7 @@ fn main() {
     // 3a. First-run sample device ("My Device") — created exactly once.
     let db = wandroid_lib::core_api::db::Db::open_default().expect("open db");
     let sample = wandroid_lib::commands::devices::ensure_sample_device(&db);
-    let sample_ok = matches!(&sample, Ok(Some(inst)) if inst.name == "My Device"
+    let sample_ok = matches!(&sample, Ok(Some(inst)) if inst.name == "My Device 1"
         && inst.ram_mb == 4096 && inst.cpu_cores == 4 && inst.resolution_width == 1080);
     check("sample-device-created", sample_ok, format!(" — {sample:?}"));
     let again = wandroid_lib::commands::devices::ensure_sample_device(&db);
@@ -151,6 +151,7 @@ fn main() {
             avd_name: AVD.into(),
             gpu_mode: "host".into(),
             port,
+            show_window: false,
         },
     )
     .expect("spawn emulator");

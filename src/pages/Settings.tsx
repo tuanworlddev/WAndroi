@@ -157,6 +157,24 @@ export default function Settings() {
         <div className="space-y-3 text-sm">
           <label className="flex items-center justify-between">
             <span>
+              Show native emulator window
+              <span className="block text-xs text-gray-400">
+                Devices run hidden by default — the screen lives in the Display
+                tab. Enable to also open the emulator's own window (takes effect
+                on next start).
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              className="size-4 accent-emerald-600"
+              checked={settings.native_window === "true"}
+              onChange={(e) =>
+                set("native_window", e.target.checked ? "true" : "false")
+              }
+            />
+          </label>
+          <label className="flex items-center justify-between">
+            <span>
               Clipboard sync
               <span className="block text-xs text-gray-400">
                 Bidirectional Mac ⇄ Android clipboard while the embedded display

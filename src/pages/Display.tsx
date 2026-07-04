@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useApp } from "../store";
 import { Card, Button, EmptyState } from "../components/ui";
+import { MonitorPlay } from "lucide-react";
 import EmbeddedDisplay from "../components/EmbeddedDisplay";
 
 /**
@@ -9,14 +10,13 @@ import EmbeddedDisplay from "../components/EmbeddedDisplay";
  * Grid mode: every running instance streams in its own independent tile —
  * each tile has its own header pane (status, Back/Home, expand, fullscreen)
  * and its own stream lifecycle. Expanding a tile (⤢) switches to solo mode
- * for that device; ← Grid returns. The native emulator windows keep running
- * either way.
+ * for that device; ← Grid returns. Devices keep running either way.
  */
 export default function Display() {
   const { instances, selectedInstanceId, selectInstance } = useApp();
   const running = instances.filter((i) => i.status === "running");
 
-  // Arriving via an instance row's 📺 button opens that device solo.
+  // Arriving via an instance row's Display button opens that device solo.
   const [solo, setSolo] = useState<string | null>(() =>
     running.some((i) => i.id === selectedInstanceId)
       ? selectedInstanceId
@@ -68,9 +68,9 @@ export default function Display() {
       {running.length === 0 ? (
         <Card>
           <EmptyState
-            icon="📺"
+            icon={<MonitorPlay />}
             title="No running device"
-            hint="Start one or more devices on the Instances page — every running device appears here as its own live tile."
+            hint="Start one or more devices on the Instances page — every running device appears here as its own live tile (devices run hidden; this is their screen)."
           />
         </Card>
       ) : soloInstance ? (
