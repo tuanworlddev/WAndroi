@@ -11,7 +11,14 @@ use super::error::{Error, Result};
 pub struct Instance {
     pub id: String,
     pub name: String,
+    /// The backing identifier. For `engine_type = "qemu"` this is the AVD name;
+    /// for `engine_type = "microvm"` it is the container/VM id used by
+    /// `container_android`.
     pub avd_name: String,
+    /// `"qemu"` (standard emulator, Google Play) or `"microvm"` (lightweight
+    /// Waydroid Android in a VZ Linux microVM, no Google Play).
+    #[serde(default = "default_engine")]
+    pub engine_type: String,
     pub android_version: Option<String>,
     pub api_level: Option<i64>,
     pub system_image: Option<String>,
@@ -27,10 +34,16 @@ pub struct Instance {
     pub updated_at: String,
 }
 
+fn default_engine() -> String {
+    "qemu".into()
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct NewInstance {
     pub name: String,
     pub avd_name: String,
+    #[serde(default = "default_engine")]
+    pub engine_type: String,
     pub android_version: Option<String>,
     pub api_level: Option<i64>,
     pub system_image: Option<String>,
@@ -84,6 +97,7 @@ CREATE TABLE IF NOT EXISTS instances (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   avd_name TEXT NOT NULL,
+  engine_type TEXT NOT NULL DEFAULT 'qemu',
   android_version TEXT,
   api_level INTEGER,
   system_image TEXT,
@@ -114,11 +128,30 @@ fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
+/// Additive migrations for databases created before a column existed. Each is
+/// idempotent (only runs if the column is missing).
+fn migrate(conn: &Connection) -> Result<()> {
+    let has_col = |table: &str, col: &str| -> Result<bool> {
+        let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+        let cols = stmt
+            .query_map([], |r| r.get::<_, String>("name"))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(cols.iter().any(|c| c == col))
+    };
+    if !has_col("instances", "engine_type")? {
+        conn.execute_batch(
+            "ALTER TABLE instances ADD COLUMN engine_type TEXT NOT NULL DEFAULT 'qemu'",
+        )?;
+    }
+    Ok(())
+}
+
 fn row_to_instance(row: &Row) -> rusqlite::Result<Instance> {
     Ok(Instance {
         id: row.get("id")?,
         name: row.get("name")?,
         avd_name: row.get("avd_name")?,
+        engine_type: row.get("engine_type")?,
         android_version: row.get("android_version")?,
         api_level: row.get("api_level")?,
         system_image: row.get("system_image")?,
@@ -144,6 +177,7 @@ impl Db {
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
         let conn = Connection::open(path)?;
         conn.execute_batch(SCHEMA)?;
+        migrate(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -186,14 +220,15 @@ impl Db {
         {
             let conn = self.conn.lock().unwrap();
             conn.execute(
-                "INSERT INTO instances (id, name, avd_name, android_version, api_level,
-                   system_image, resolution_width, resolution_height, dpi, ram_mb,
-                   cpu_cores, status, created_at, updated_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'stopped',?12,?12)",
+                "INSERT INTO instances (id, name, avd_name, engine_type, android_version,
+                   api_level, system_image, resolution_width, resolution_height, dpi,
+                   ram_mb, cpu_cores, status, created_at, updated_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'stopped',?13,?13)",
                 params![
                     id,
                     new.name,
                     new.avd_name,
+                    new.engine_type,
                     new.android_version,
                     new.api_level,
                     new.system_image,
@@ -336,6 +371,7 @@ mod tests {
         NewInstance {
             name: "My Device".into(),
             avd_name: "wandroid_my_device".into(),
+            engine_type: "qemu".into(),
             android_version: Some("17".into()),
             api_level: Some(37),
             system_image: Some(
@@ -357,6 +393,7 @@ mod tests {
         let inst = db.create_instance(&sample()).unwrap();
         assert_eq!(inst.name, "My Device");
         assert_eq!(inst.status, "stopped");
+        assert_eq!(inst.engine_type, "qemu");
         assert_eq!(db.list_instances().unwrap().len(), 1);
 
         let updated = db
@@ -446,6 +483,50 @@ mod tests {
 
         db.delete_keymap_profile(&saved.id).unwrap();
         assert!(db.list_keymap_profiles().unwrap().is_empty());
+    }
+
+    #[test]
+    fn microvm_instance_engine_type() {
+        let db = Db::open_in_memory().unwrap();
+        let mut spec = sample();
+        spec.name = "Light".into();
+        spec.engine_type = "microvm".into();
+        spec.avd_name = "android-light".into();
+        let inst = db.create_instance(&spec).unwrap();
+        assert_eq!(inst.engine_type, "microvm");
+        assert_eq!(inst.avd_name, "android-light");
+        // Round-trips through list.
+        let listed = db.list_instances().unwrap();
+        assert_eq!(listed[0].engine_type, "microvm");
+    }
+
+    #[test]
+    fn migration_adds_engine_type_to_old_db() {
+        // Simulate a pre-engine_type DB: create the table without the column.
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE instances (
+               id TEXT PRIMARY KEY, name TEXT NOT NULL, avd_name TEXT NOT NULL,
+               android_version TEXT, api_level INTEGER, system_image TEXT,
+               resolution_width INTEGER NOT NULL DEFAULT 1080,
+               resolution_height INTEGER NOT NULL DEFAULT 1920,
+               dpi INTEGER NOT NULL DEFAULT 420, ram_mb INTEGER NOT NULL DEFAULT 4096,
+               cpu_cores INTEGER NOT NULL DEFAULT 4, adb_serial TEXT, emulator_pid INTEGER,
+               status TEXT NOT NULL DEFAULT 'stopped', created_at TEXT NOT NULL,
+               updated_at TEXT NOT NULL);
+             INSERT INTO instances (id,name,avd_name,created_at,updated_at)
+               VALUES ('x','Old','wandroid_old','t','t');",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let engine: String = conn
+            .query_row("SELECT engine_type FROM instances WHERE id='x'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(engine, "qemu");
+        // Idempotent second run.
+        migrate(&conn).unwrap();
     }
 
     #[test]

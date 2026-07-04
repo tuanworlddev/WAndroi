@@ -159,6 +159,41 @@ pub fn provisioned_rootfs(id: &str) -> Option<PathBuf> {
     (img.is_file() && marker.is_file()).then_some(img)
 }
 
+/// Give instance `id` its own rootfs by **APFS copy-on-write cloning** the
+/// shared provisioned base (`cp -c`, instant, blocks shared until written) and
+/// marking it provisioned. This is how a lightweight instance is created —
+/// provisioning is paid once for the base; each instance is a thin clone with
+/// its own writable Android `/data`.
+pub fn clone_base_rootfs(id: &str) -> Result<PathBuf> {
+    let base = super::provisioning::base_image().ok_or_else(|| {
+        Error::Other(
+            "the shared base Android rootfs is not provisioned — provision it \
+             first (microvm_provision_base)"
+                .into(),
+        )
+    })?;
+    let dir = microvm::microvm_dir().join(id);
+    std::fs::create_dir_all(&dir)?;
+    let dst = dir.join("android-rootfs.img");
+    if !dst.is_file() {
+        // APFS clonefile via `cp -c`; falls back to a plain copy off-APFS.
+        let status = std::process::Command::new("/bin/cp")
+            .arg("-c")
+            .arg(&base)
+            .arg(&dst)
+            .status();
+        let ok = matches!(status, Ok(s) if s.success());
+        if !ok {
+            std::fs::copy(&base, &dst)?;
+        }
+    }
+    std::fs::write(
+        dir.join(".provisioned"),
+        "cloned-from-base\n",
+    )?;
+    Ok(dst)
+}
+
 /// Start a real-Android microVM for `id`: boots the binder kernel with the
 /// switch_root initramfs against the provisioned rootfs, waits for Android to
 /// reach `boot_completed` (the guest prints `=== START_DONE ===`), then

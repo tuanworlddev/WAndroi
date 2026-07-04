@@ -3,6 +3,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use super::sdk::AppState;
 use crate::core::avd::{self, AvdSpec};
+use crate::core::container_android;
 use crate::core::db::{Instance, InstanceUpdate, NewInstance};
 use crate::core::emulator_manager::{self, Health, StartOptions};
 use crate::core::error::{Error, Result};
@@ -92,6 +93,7 @@ pub async fn create_device(app: AppHandle, req: CreateDeviceRequest) -> Result<I
         let instance = state.db.create_instance(&NewInstance {
             name: req.name.clone(),
             avd_name,
+            engine_type: "qemu".into(),
             android_version: api_level.map(|a| images::android_version_name(a).to_string()),
             api_level,
             system_image: Some(req.system_image.clone()),
@@ -109,6 +111,53 @@ pub async fn create_device(app: AppHandle, req: CreateDeviceRequest) -> Result<I
     .map_err(|e| Error::Other(e.to_string()))?
 }
 
+/// Create a lightweight (microVM / Waydroid) instance. Requires the shared base
+/// rootfs to be provisioned; the instance gets an instant APFS COW clone of it
+/// with its own writable Android `/data`. Stored with `engine_type = "microvm"`
+/// and `avd_name` holding the VM id.
+#[tauri::command]
+pub async fn create_microvm_instance(app: AppHandle, name: String) -> Result<Instance> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        if !container_android::available() {
+            return Err(Error::Other(
+                "the microVM Android engine is unavailable — the binder kernel \
+                 isn't built (build-kernel-android.sh)"
+                    .into(),
+            ));
+        }
+        if !crate::core::provisioning::base_provisioned() {
+            return Err(Error::Other(
+                "the shared base Android rootfs is not provisioned yet — run \
+                 provisioning first"
+                    .into(),
+            ));
+        }
+        let vm_id = format!("android-{}", &uuid::Uuid::new_v4().to_string()[..8]);
+        container_android::clone_base_rootfs(&vm_id)?;
+        let instance = state.db.create_instance(&NewInstance {
+            name,
+            avd_name: vm_id,
+            engine_type: "microvm".into(),
+            // Waydroid VANILLA = Android 13 / API 33, GAPPS-free.
+            android_version: Some("13".into()),
+            api_level: Some(33),
+            system_image: Some("waydroid;VANILLA;arm64".into()),
+            resolution_width: 1024,
+            resolution_height: 608,
+            dpi: 220,
+            // The VZ VM allocation; Android inside shares much of it. Far below
+            // a full emulator's ~2.6 GB.
+            ram_mb: 4096,
+            cpu_cores: 4,
+        })?;
+        emit_changed(&app);
+        Ok(instance)
+    })
+    .await
+    .map_err(|e| Error::Other(e.to_string()))?
+}
+
 #[tauri::command]
 pub async fn start_instance(app: AppHandle, id: String) -> Result<Instance> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -116,6 +165,43 @@ pub async fn start_instance(app: AppHandle, id: String) -> Result<Instance> {
         let inst = state.db.get_instance(&id)?;
         if inst.status == "running" || inst.status == "booting" {
             return Ok(inst);
+        }
+
+        // Lightweight (microVM) instances boot Waydroid Android in a VZ Linux
+        // VM; container_android::start also connects the host adb. It blocks
+        // through boot, so run it in the background and return "booting".
+        if inst.engine_type == "microvm" {
+            let booting = state.db.update_instance(
+                &id,
+                &InstanceUpdate {
+                    status: Some("booting".into()),
+                    ..Default::default()
+                },
+            )?;
+            emit_changed(&app);
+            let app2 = app.clone();
+            let id2 = id.clone();
+            let vm_id = inst.avd_name.clone();
+            std::thread::spawn(move || {
+                let state = app2.state::<AppState>();
+                let update = match container_android::start(&vm_id) {
+                    Ok(vm) => InstanceUpdate {
+                        status: Some(if vm.android_ready { "running" } else { "error" }.into()),
+                        adb_serial: Some(vm.adb_endpoint),
+                        ..Default::default()
+                    },
+                    Err(e) => {
+                        log::warn!(target: "microvm", "Android VM boot failed: {e}");
+                        InstanceUpdate {
+                            status: Some("error".into()),
+                            ..Default::default()
+                        }
+                    }
+                };
+                let _ = state.db.update_instance(&id2, &update);
+                emit_changed(&app2);
+            });
+            return Ok(booting);
         }
 
         let adb = state.adb()?;
@@ -194,6 +280,21 @@ pub async fn stop_instance(app: AppHandle, id: String) -> Result<Instance> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let inst = state.db.get_instance(&id)?;
+        // microVM instances: power off the VZ VM + disconnect adb.
+        if inst.engine_type == "microvm" {
+            container_android::stop(&inst.avd_name);
+            let updated = state.db.update_instance(
+                &id,
+                &InstanceUpdate {
+                    status: Some("stopped".into()),
+                    adb_serial: Some(None),
+                    emulator_pid: Some(None),
+                    ..Default::default()
+                },
+            )?;
+            emit_changed(&app);
+            return Ok(updated);
+        }
         if let Some(serial) = &inst.adb_serial {
             let adb = state.adb()?;
             let _ = adb.emu_kill(serial);
@@ -316,6 +417,30 @@ pub async fn refresh_instances(app: AppHandle) -> Result<Vec<Instance>> {
         let instances = state.db.list_instances()?;
 
         for inst in &instances {
+            // microVM instances have no emulator process; reconcile against the
+            // VZ VM registry instead. Leave "booting" alone (it flips itself).
+            if inst.engine_type == "microvm" {
+                let vm = container_android::status(&inst.avd_name);
+                let running = vm.as_ref().map(|v| v.vm.running).unwrap_or(false);
+                let desired = if running {
+                    "running"
+                } else if inst.status == "booting" {
+                    "booting"
+                } else {
+                    "stopped"
+                };
+                if desired != inst.status && inst.status != "booting" {
+                    let _ = state.db.update_instance(
+                        &inst.id,
+                        &InstanceUpdate {
+                            status: Some(desired.into()),
+                            adb_serial: if running { None } else { Some(None) },
+                            ..Default::default()
+                        },
+                    );
+                }
+                continue;
+            }
             let health = emulator_manager::health_check(
                 &adb,
                 inst.adb_serial.as_deref(),
@@ -353,6 +478,17 @@ pub async fn delete_device(app: AppHandle, id: String, delete_avd: bool) -> Resu
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let inst = state.db.get_instance(&id)?;
+        // microVM instances: power off + remove the cloned rootfs directory.
+        if inst.engine_type == "microvm" {
+            container_android::stop(&inst.avd_name);
+            if delete_avd {
+                let dir = crate::core::microvm::microvm_dir().join(&inst.avd_name);
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+            state.db.delete_instance(&id)?;
+            emit_changed(&app);
+            return Ok(());
+        }
         // Stop first if running.
         if let Some(pid) = inst.emulator_pid {
             if emulator_manager::process_alive(pid as u32) {
@@ -404,6 +540,37 @@ pub async fn clone_device_bulk(
         }
         let count = count.clamp(1, 40);
         let mut created = Vec::new();
+
+        // microVM clones: each is a fresh APFS COW clone of the shared base
+        // rootfs (its own writable Android /data), so cloning is instant.
+        if src.engine_type == "microvm" {
+            for i in 0..count {
+                let display = if count == 1 {
+                    new_name.clone()
+                } else {
+                    format!("{new_name} {}", i + 1)
+                };
+                let vm_id = format!("android-{}", &uuid::Uuid::new_v4().to_string()[..8]);
+                container_android::clone_base_rootfs(&vm_id)?;
+                let instance = state.db.create_instance(&NewInstance {
+                    name: display,
+                    avd_name: vm_id,
+                    engine_type: "microvm".into(),
+                    android_version: src.android_version.clone(),
+                    api_level: src.api_level,
+                    system_image: src.system_image.clone(),
+                    resolution_width: src.resolution_width,
+                    resolution_height: src.resolution_height,
+                    dpi: src.dpi,
+                    ram_mb: src.ram_mb,
+                    cpu_cores: src.cpu_cores,
+                })?;
+                created.push(instance);
+            }
+            emit_changed(&app);
+            return Ok(created);
+        }
+
         for i in 0..count {
             // Numbered names when cloning many: "Name 1", "Name 2", …
             let display = if count == 1 {
@@ -418,6 +585,7 @@ pub async fn clone_device_bulk(
             let instance = state.db.create_instance(&NewInstance {
                 name: display,
                 avd_name: target_avd,
+                engine_type: "qemu".into(),
                 android_version: src.android_version.clone(),
                 api_level: src.api_level,
                 system_image: src.system_image.clone(),
@@ -593,6 +761,7 @@ pub fn ensure_sample_device(db: &crate::core::db::Db) -> Result<Option<Instance>
     let instance = db.create_instance(&NewInstance {
         name: "My Device 1".into(),
         avd_name,
+        engine_type: "qemu".into(),
         android_version: api_level.map(|a| images::android_version_name(a).to_string()),
         api_level,
         system_image: Some(image.clone()),

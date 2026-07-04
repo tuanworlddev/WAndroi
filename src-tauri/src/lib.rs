@@ -28,6 +28,7 @@ pub fn run() {
             commands::instances::update_setting,
             commands::devices::list_system_images,
             commands::devices::create_device,
+            commands::devices::create_microvm_instance,
             commands::devices::start_instance,
             commands::devices::stop_instance,
             commands::devices::force_stop_instance,
