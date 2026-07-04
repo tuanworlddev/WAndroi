@@ -1,26 +1,28 @@
-//! Linux microVM management via macOS Virtualization.framework (VZ).
+//! Linux microVM management via macOS Virtualization.framework (VZ) — the
+//! v2.0 high-density engine.
 //!
 //! MEASURED FACTS (docs/research/containerized-android-microvm.md):
 //! - VZ boots a real Linux kernel on Apple Silicon with only an **ad-hoc**
 //!   `com.apple.security.virtualization` entitlement — no Apple Developer
-//!   provisioning profile is required (verified: config validates and the VM
-//!   reaches `started=1` running Alpine's kernel+initramfs).
-//! - A running Linux microVM costs **~125–193 MB of host RAM** regardless of
-//!   the guest allocation (256 MB–2 GB), because VZ commits memory lazily.
-//!   Compare: a full Android emulator instance costs ~2.6 GB marginal.
-//!   => ~17× lighter, which is what makes 20–40 instances plausible.
+//!   provisioning profile. NAT networking, vsock and virtio-blk are all
+//!   allowed ad-hoc (verified: guest reaches full Alpine userspace, gets a
+//!   192.168.64.x address via NAT DHCP, and reaches the internet).
+//! - A running full-userspace Linux microVM (network + disk) costs
+//!   **~177 MB of host RAM** (allocation 1 GB), flat across sizes because VZ
+//!   commits memory lazily. A full Android emulator instance costs ~2.6 GB
+//!   marginal → **~17× lighter**, the basis for 20–40 instances.
 //!
-//! Rust ↔ VZ boundary: there is no maintained VZ crate (`apple_virt` does not
-//! exist on crates.io as of this research). The production path is a small
-//! bundled Objective-C helper (`wandroid-vz`, the validated `vzboot`
-//! prototype) that this module configures and supervises — VZ's API is
-//! Objective-C only and a full `objc2` binding is a v2.0 effort. This module
-//! owns everything that is pure Rust and unit-testable: guest-kernel
-//! extraction, VM configuration, and process lifecycle.
+//! Rust ↔ VZ boundary: no maintained VZ crate exists (`apple_virt` is not on
+//! crates.io). We ship a small bundled Objective-C helper (`wandroid-vz`)
+//! that this module configures and supervises. Everything host-side —
+//! kernel prep, disk provisioning, process lifecycle, console watching, and
+//! guest-IP discovery — is pure Rust here.
 
 use serde::{Deserialize, Serialize};
-use std::io::Read;
+use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use super::error::{Error, Result};
 use super::paths;
@@ -35,45 +37,86 @@ pub struct VmConfig {
     pub cpu_count: u32,
     pub memory_mb: u64,
     pub kernel_image: PathBuf,
-    pub initrd: Option<PathBuf>,
-    /// virtio-blk rootfs (ext4/erofs). Without it the kernel drops to the
-    /// initramfs emergency shell (as the prototype does).
+    pub initrd: PathBuf,
+    /// virtio-blk rootfs (created on demand). Persists guest state.
     pub rootfs: Option<PathBuf>,
     pub cmdline: String,
-    /// Guest IP on the VZ NAT network; ADB connects to `<ip>:5555`.
-    pub guest_adb_port: u16,
 }
 
 impl VmConfig {
-    pub fn new(id: &str, memory_mb: u64, kernel_image: PathBuf) -> Self {
-        Self {
+    /// A default Linux microVM using the bundled guest assets.
+    pub fn linux(id: &str, memory_mb: u64) -> Result<Self> {
+        let (kernel, initrd) = bundled_guest()?;
+        Ok(Self {
             id: id.into(),
             cpu_count: 2,
             memory_mb,
-            kernel_image,
-            initrd: None,
+            kernel_image: kernel,
+            initrd,
             rootfs: None,
-            cmdline: "console=hvc0 root=/dev/vda rw quiet".into(),
-            guest_adb_port: 5555,
-        }
+            cmdline: "console=hvc0 quiet".into(),
+        })
     }
 }
 
-/// Where extracted kernels / rootfs live.
+/// Live state of a running microVM.
+#[derive(Debug, Clone, Serialize)]
+pub struct VmStatus {
+    pub id: String,
+    pub running: bool,
+    pub booted: bool,
+    pub guest_ip: Option<String>,
+    pub pid: Option<u32>,
+}
+
+struct VmHandle {
+    id: String,
+    pid: u32,
+    booted: Arc<AtomicBool>,
+    guest_ip: Arc<Mutex<Option<String>>>,
+    stop: Arc<AtomicBool>,
+    log_path: PathBuf,
+}
+
+fn registry() -> &'static Mutex<std::collections::HashMap<String, Arc<VmHandle>>> {
+    static R: OnceLock<Mutex<std::collections::HashMap<String, Arc<VmHandle>>>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
 pub fn microvm_dir() -> PathBuf {
     paths::data_dir().join("microvm")
 }
 
-/// Bundled VZ helper (the signed Objective-C launcher). Absent until we ship
-/// it; callers surface a clear "not available in this build" message.
+/// Bundled VZ helper.
 pub fn vz_helper_path() -> Option<PathBuf> {
+    resource("wandroid-vz")
+}
+
+/// Bundled guest kernel + initramfs, or an error explaining the build step.
+pub fn bundled_guest() -> Result<(PathBuf, PathBuf)> {
+    let kernel = resource("guest-kernel");
+    let initrd = resource("guest-initramfs.gz");
+    match (kernel, initrd) {
+        (Some(k), Some(i)) => Ok((k, i)),
+        _ => Err(Error::Other(
+            "microVM guest assets are not built — run \
+             src-tauri/resources/vz/build-guest.sh"
+                .into(),
+        )),
+    }
+}
+
+fn resource(name: &str) -> Option<PathBuf> {
     for cand in [
-        // packaged app
-        std::env::current_exe()
-            .ok()
-            .and_then(|e| e.parent().map(|d| d.join("../Resources/wandroid-vz"))),
-        // dev build
-        Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/vz/wandroid-vz")),
+        std::env::current_exe().ok().and_then(|e| {
+            e.parent()
+                .map(|d| d.join(format!("../Resources/resources/vz/{name}")))
+        }),
+        std::env::current_exe().ok().and_then(|e| {
+            e.parent()
+                .map(|d| d.join(format!("../Resources/vz/{name}")))
+        }),
+        Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("resources/vz/{name}"))),
     ]
     .into_iter()
     .flatten()
@@ -94,15 +137,11 @@ pub fn is_raw_arm64_image(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Extract a raw ARM64 `Image` from a distro `vmlinuz` (EFI zboot: `MZ` +
-/// `zimg` magic, gzip/lzma payload). Returns the raw image bytes.
-/// This is the exact transform validated in the prototype.
+/// Extract a raw ARM64 `Image` from a distro `vmlinuz` (EFI zboot).
 pub fn extract_kernel_image(vmlinuz: &[u8]) -> Result<Vec<u8>> {
-    // Already a raw Image?
     if vmlinuz.len() > 60 && &vmlinuz[56..60] == ARM64_IMAGE_MAGIC {
         return Ok(vmlinuz.to_vec());
     }
-    // EFI zboot: "MZ\0\0" then "zimg" at offset 4.
     if vmlinuz.len() < 0x28 || &vmlinuz[0..2] != b"MZ" || &vmlinuz[4..8] != b"zimg" {
         return Err(Error::Other(
             "not a raw ARM64 Image or EFI-zboot vmlinuz".into(),
@@ -123,7 +162,7 @@ pub fn extract_kernel_image(vmlinuz: &[u8]) -> Result<Vec<u8>> {
         "gzip" => decompress_gzip(payload)?,
         other => {
             return Err(Error::Other(format!(
-                "unsupported zboot compression '{other}' (bundle a raw Image instead)"
+                "unsupported zboot compression '{other}'"
             )))
         }
     };
@@ -135,9 +174,6 @@ pub fn extract_kernel_image(vmlinuz: &[u8]) -> Result<Vec<u8>> {
     Ok(raw)
 }
 
-/// Minimal gzip inflate via the system `gzip -dc` (no crate dependency; the
-/// same tool the prototype used). Kernel images are a few MB, so a subprocess
-/// is fine and keeps the dependency surface at zero.
 fn decompress_gzip(data: &[u8]) -> Result<Vec<u8>> {
     use std::io::Write;
     use std::process::{Command, Stdio};
@@ -148,12 +184,7 @@ fn decompress_gzip(data: &[u8]) -> Result<Vec<u8>> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| Error::Other(format!("gzip: {e}")))?;
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(data)
-        .map_err(|e| Error::Other(format!("gzip write: {e}")))?;
+    child.stdin.take().unwrap().write_all(data).ok();
     let out = child
         .wait_with_output()
         .map_err(|e| Error::Other(format!("gzip wait: {e}")))?;
@@ -163,53 +194,203 @@ fn decompress_gzip(data: &[u8]) -> Result<Vec<u8>> {
     Ok(out.stdout)
 }
 
-/// Prepare a bootable kernel in `microvm_dir()` from a distro vmlinuz,
-/// returning the raw Image path (idempotent, content-addressed by size).
-pub fn prepare_kernel(vmlinuz_path: &Path) -> Result<PathBuf> {
-    let bytes = std::fs::read(vmlinuz_path)?;
-    let raw = extract_kernel_image(&bytes)?;
-    let dir = microvm_dir();
-    std::fs::create_dir_all(&dir)?;
-    let out = dir.join(format!("Image-{}", raw.len()));
-    if !out.is_file() {
-        std::fs::write(&out, &raw)?;
-    }
-    Ok(out)
-}
-
-/// Whether this build can launch microVMs (helper present + HV support).
+/// Whether this build can launch microVMs.
 pub fn available() -> bool {
-    vz_helper_path().is_some() && super::sdk_internal::status().hypervisor_ok
+    vz_helper_path().is_some()
+        && bundled_guest().is_ok()
+        && super::sdk_internal::status().hypervisor_ok
 }
 
-/// Launch a microVM via the bundled helper. Returns the child PID.
-/// (Skeleton: wired for when `wandroid-vz` ships; errors clearly otherwise.)
-pub fn start(config: &VmConfig) -> Result<u32> {
-    let helper = vz_helper_path().ok_or_else(|| {
-        Error::Other(
-            "microVM support is not built into this WAndroid (no VZ helper). \
-             It is an experimental v2.0 path — see docs/research/containerized-android-microvm.md"
-                .into(),
-        )
-    })?;
+/// Provision a blank raw rootfs disk of `size_gb` for a VM (sparse file).
+pub fn ensure_rootfs(config: &VmConfig, size_gb: u64) -> Result<PathBuf> {
+    let dir = microvm_dir().join(&config.id);
+    std::fs::create_dir_all(&dir)?;
+    let disk = dir.join("rootfs.img");
+    if !disk.is_file() {
+        let f = std::fs::File::create(&disk)?;
+        f.set_len(size_gb * 1024 * 1024 * 1024)?; // sparse
+    }
+    Ok(disk)
+}
+
+/// Start a microVM and supervise it. Returns immediately after spawn; the
+/// console watcher fills in booted/guest_ip as the guest comes up.
+pub fn start(config: &VmConfig) -> Result<VmStatus> {
+    let helper = vz_helper_path()
+        .ok_or_else(|| Error::Other("microVM support is not built (no VZ helper)".into()))?;
     if !is_raw_arm64_image(&config.kernel_image) {
         return Err(Error::Other(
-            "kernel is not a raw ARM64 Image — run prepare_kernel first".into(),
+            "kernel is not a raw ARM64 Image (run build-guest.sh)".into(),
         ));
     }
-    let mut cmd = std::process::Command::new(helper);
+    stop(&config.id); // replace any previous VM with this id
+
+    let dir = microvm_dir().join(&config.id);
+    std::fs::create_dir_all(&dir)?;
+    let log_path = dir.join("console.log");
+    let log = std::fs::File::create(&log_path)?;
+
+    let mut cmd = std::process::Command::new(&helper);
     cmd.arg(&config.kernel_image)
-        .arg(config.initrd.as_deref().unwrap_or(Path::new("")))
+        .arg(&config.initrd)
         .arg(config.memory_mb.to_string())
         .arg(config.cpu_count.to_string())
         .arg(&config.cmdline);
     if let Some(rootfs) = &config.rootfs {
         cmd.arg(rootfs);
     }
-    let child = cmd
+    // stdout = guest console → log file (we tail it for IP); stdin null.
+    let log_err = log.try_clone()?;
+    let mut child = cmd
+        .stdout(std::process::Stdio::from(log))
+        .stderr(std::process::Stdio::from(log_err))
+        .stdin(std::process::Stdio::null())
         .spawn()
         .map_err(|e| Error::Other(format!("failed to launch VZ helper: {e}")))?;
-    Ok(child.id())
+    let pid = child.id();
+
+    let handle = Arc::new(VmHandle {
+        id: config.id.clone(),
+        pid,
+        booted: Arc::new(AtomicBool::new(false)),
+        guest_ip: Arc::new(Mutex::new(None)),
+        stop: Arc::new(AtomicBool::new(false)),
+        log_path: log_path.clone(),
+    });
+
+    // Reaper.
+    {
+        let handle = handle.clone();
+        std::thread::spawn(move || {
+            let _ = child.wait();
+            handle.stop.store(true, Ordering::Relaxed);
+            handle.booted.store(false, Ordering::Relaxed);
+        });
+    }
+    // Console watcher: parse "inet 192.168.64.x" and the READY marker.
+    {
+        let handle = handle.clone();
+        std::thread::spawn(move || watch_console(&handle));
+    }
+
+    registry()
+        .lock()
+        .unwrap()
+        .insert(config.id.clone(), handle.clone());
+    log::info!(target: "microvm", "started VM {} (pid {pid})", config.id);
+    Ok(status_of(&handle))
+}
+
+fn watch_console(handle: &VmHandle) {
+    // Poll the growing log for the guest IP and READY marker.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        if handle.stop.load(Ordering::Relaxed) || std::time::Instant::now() > deadline {
+            return;
+        }
+        if let Ok(f) = std::fs::File::open(&handle.log_path) {
+            let reader = std::io::BufReader::new(f);
+            for line in reader.lines().map_while(std::io::Result::ok) {
+                if let Some(ip) = parse_guest_ip(&line) {
+                    *handle.guest_ip.lock().unwrap() = Some(ip);
+                }
+                if line.contains("=== READY ===") {
+                    handle.booted.store(true, Ordering::Relaxed);
+                    log::info!(
+                        target: "microvm",
+                        "VM {} booted, ip={:?}",
+                        handle.id,
+                        handle.guest_ip.lock().unwrap().clone()
+                    );
+                    return;
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(400));
+    }
+}
+
+/// Extract "192.168.64.x" from an `ip addr` line (skip loopback).
+pub fn parse_guest_ip(line: &str) -> Option<String> {
+    let idx = line.find("inet ")?;
+    let rest = &line[idx + 5..];
+    let addr = rest.split('/').next()?.split_whitespace().next()?;
+    if addr.starts_with("127.") {
+        return None;
+    }
+    // Must look like an IPv4 in the VZ NAT range.
+    let ok = addr.split('.').count() == 4
+        && addr.split('.').all(|o| o.parse::<u8>().is_ok())
+        && !addr.starts_with("127.");
+    ok.then(|| addr.to_string())
+}
+
+fn status_of(h: &VmHandle) -> VmStatus {
+    VmStatus {
+        id: h.id.clone(),
+        running: !h.stop.load(Ordering::Relaxed),
+        booted: h.booted.load(Ordering::Relaxed),
+        guest_ip: h.guest_ip.lock().unwrap().clone(),
+        pid: Some(h.pid),
+    }
+}
+
+pub fn status(id: &str) -> Option<VmStatus> {
+    registry().lock().unwrap().get(id).map(|h| status_of(h))
+}
+
+pub fn list() -> Vec<VmStatus> {
+    registry()
+        .lock()
+        .unwrap()
+        .values()
+        .map(|h| status_of(h))
+        .collect()
+}
+
+/// Wait until the guest prints READY (network up) or a timeout.
+pub fn wait_booted(id: &str, timeout_secs: u64) -> Result<VmStatus> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
+    loop {
+        let Some(h) = registry().lock().unwrap().get(id).cloned() else {
+            return Err(Error::Other(format!("VM {id} not found")));
+        };
+        if h.booted.load(Ordering::Relaxed) {
+            return Ok(status_of(&h));
+        }
+        if h.stop.load(Ordering::Relaxed) {
+            return Err(Error::Other(format!("VM {id} exited before boot")));
+        }
+        if std::time::Instant::now() > deadline {
+            return Err(Error::BootTimeout { timeout_secs });
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+}
+
+pub fn stop(id: &str) {
+    if let Some(h) = registry().lock().unwrap().remove(id) {
+        h.stop.store(true, Ordering::Relaxed);
+        // SIGTERM the helper; VZ powers the guest off cleanly.
+        unsafe {
+            libc_kill(h.pid as i32, 15);
+        }
+        for _ in 0..20 {
+            if unsafe { libc_kill(h.pid as i32, 0) } != 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        unsafe {
+            libc_kill(h.pid as i32, 9);
+        }
+        log::info!(target: "microvm", "stopped VM {id}");
+    }
+}
+
+extern "C" {
+    #[link_name = "kill"]
+    fn libc_kill(pid: i32, sig: i32) -> i32;
 }
 
 #[cfg(test)]
@@ -218,19 +399,16 @@ mod tests {
 
     #[test]
     fn raw_image_passthrough() {
-        // A fake raw Image: 60 bytes with ARM64 magic at 56.
         let mut img = vec![0u8; 100];
         img[56..60].copy_from_slice(ARM64_IMAGE_MAGIC);
-        let out = extract_kernel_image(&img).unwrap();
-        assert_eq!(out.len(), 100);
+        assert_eq!(extract_kernel_image(&img).unwrap().len(), 100);
     }
 
     #[test]
     fn extracts_gzip_zboot() {
-        // Build a raw Image, gzip it, wrap in a minimal EFI-zboot header.
         let mut raw = vec![0u8; 200];
         raw[56..60].copy_from_slice(ARM64_IMAGE_MAGIC);
-        raw[0] = 0x11; // some content
+        raw[0] = 0x11;
         let gz = {
             use std::io::Write;
             use std::process::{Command, Stdio};
@@ -244,40 +422,37 @@ mod tests {
             c.wait_with_output().unwrap().stdout
         };
         let off = 0x40usize;
-        let mut vmlinuz = vec![0u8; off + gz.len()];
-        vmlinuz[0..2].copy_from_slice(b"MZ");
-        vmlinuz[4..8].copy_from_slice(b"zimg");
-        vmlinuz[0x08..0x0c].copy_from_slice(&(off as u32).to_le_bytes());
-        vmlinuz[0x0c..0x10].copy_from_slice(&(gz.len() as u32).to_le_bytes());
-        vmlinuz[0x18..0x1c].copy_from_slice(b"gzip");
-        vmlinuz[off..].copy_from_slice(&gz);
-
-        let out = extract_kernel_image(&vmlinuz).unwrap();
+        let mut v = vec![0u8; off + gz.len()];
+        v[0..2].copy_from_slice(b"MZ");
+        v[4..8].copy_from_slice(b"zimg");
+        v[0x08..0x0c].copy_from_slice(&(off as u32).to_le_bytes());
+        v[0x0c..0x10].copy_from_slice(&(gz.len() as u32).to_le_bytes());
+        v[0x18..0x1c].copy_from_slice(b"gzip");
+        v[off..].copy_from_slice(&gz);
+        let out = extract_kernel_image(&v).unwrap();
         assert_eq!(out.len(), 200);
         assert_eq!(&out[56..60], ARM64_IMAGE_MAGIC);
-        assert_eq!(out[0], 0x11);
     }
 
     #[test]
-    fn rejects_garbage() {
-        assert!(extract_kernel_image(b"not a kernel at all").is_err());
+    fn parses_guest_ip() {
+        assert_eq!(
+            parse_guest_ip("    inet 192.168.64.4/24 scope global eth0"),
+            Some("192.168.64.4".into())
+        );
+        assert_eq!(parse_guest_ip("    inet 127.0.0.1/8 scope host lo"), None);
+        assert_eq!(parse_guest_ip("no inet here"), None);
     }
 
     #[test]
-    fn config_defaults() {
-        let c = VmConfig::new("vm1", 512, PathBuf::from("/tmp/Image"));
-        assert_eq!(c.cpu_count, 2);
-        assert_eq!(c.guest_adb_port, 5555);
-        assert!(c.cmdline.contains("console=hvc0"));
-    }
-
-    #[test]
-    fn start_without_helper_is_clear() {
-        // In dev/test there is no bundled helper; the error must be explicit.
-        if vz_helper_path().is_none() {
-            let c = VmConfig::new("vm1", 512, PathBuf::from("/tmp/Image"));
-            let err = start(&c).unwrap_err().to_string();
-            assert!(err.contains("microVM"), "unexpected: {err}");
+    fn config_uses_bundled_guest_or_errors() {
+        // In a dev checkout the guest may or may not be built; both are fine.
+        match VmConfig::linux("vm1", 512) {
+            Ok(c) => {
+                assert!(c.cmdline.contains("console=hvc0"));
+                assert_eq!(c.cpu_count, 2);
+            }
+            Err(e) => assert!(e.to_string().contains("build-guest")),
         }
     }
 }

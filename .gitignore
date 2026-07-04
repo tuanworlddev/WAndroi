@@ -5,3 +5,6 @@ target/
 *.log
 src-tauri/resources/sdk/
 src-tauri/resources/vz/wandroid-vz
+src-tauri/resources/vz/guest-kernel
+src-tauri/resources/vz/guest-initramfs.gz
+src-tauri/resources/vz/wandroid-vz
