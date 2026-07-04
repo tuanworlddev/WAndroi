@@ -263,6 +263,9 @@ pub async fn start_instance(app: AppHandle, id: String) -> Result<Instance> {
             let result = state
                 .adb()
                 .and_then(|adb| emulator_manager::wait_for_boot(&adb, &serial, pid, 180));
+            // The emulator has now either bound its port or exited — release the
+            // reservation either way (further starts detect it via the real port).
+            emulator_manager::release_port(port);
             let status = match &result {
                 Ok(()) => "running",
                 Err(_) => "error",

@@ -1,26 +1,71 @@
+use std::collections::HashSet;
 use std::net::TcpListener;
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::adb::Adb;
 use super::error::{Error, Result};
 
+/// Ports handed out by `pick_free_port` but whose emulator hasn't bound them
+/// yet. Without this, two near-simultaneous starts both see 5554 free (the
+/// TcpListener probe releases immediately, and the emulator takes seconds to
+/// bind) and collide on the same port — only one boots, the rest FATAL.
+fn reserved_ports() -> &'static Mutex<HashSet<u16>> {
+    static R: OnceLock<Mutex<HashSet<u16>>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// Release a port reservation once the emulator has bound it (or failed) —
+/// called from the boot watcher.
+pub fn release_port(port: u16) {
+    reserved_ports().lock().unwrap().remove(&port);
+}
+
+/// Console ports of currently-running emulator processes (from their `-port`
+/// arg) — survives an app restart where the in-process reservation set is empty
+/// but emulators are still running.
+fn running_emulator_ports() -> HashSet<u16> {
+    let out = Command::new("/bin/ps").args(["-Ao", "args"]).output();
+    let mut ports = HashSet::new();
+    if let Ok(out) = out {
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines().filter(|l| l.contains("qemu-system")) {
+            let mut it = line.split_whitespace();
+            while let Some(tok) = it.next() {
+                if tok == "-port" {
+                    if let Some(p) = it.next().and_then(|v| v.parse().ok()) {
+                        ports.insert(p);
+                    }
+                }
+            }
+        }
+    }
+    ports
+}
+
 /// Emulator console ports are even numbers starting at 5554; the adb serial is
 /// `emulator-<port>`. We pass -port explicitly so the serial is deterministic.
+/// Concurrency-safe: reserves the chosen port so parallel starts don't collide.
 pub fn pick_free_port(used_serials: &[String]) -> Result<u16> {
     let used: Vec<u16> = used_serials
         .iter()
         .filter_map(|s| s.strip_prefix("emulator-"))
         .filter_map(|p| p.parse().ok())
         .collect();
+    let running = running_emulator_ports();
+    // Hold the reservation lock across the whole scan so two callers can't pick
+    // the same port.
+    let mut reserved = reserved_ports().lock().unwrap();
     for port in (5554..5586).step_by(2) {
-        if used.contains(&port) {
+        if used.contains(&port) || reserved.contains(&port) || running.contains(&port) {
             continue;
         }
         // The emulator needs both <port> (console) and <port>+1 (adb).
         let both_free = TcpListener::bind(("127.0.0.1", port)).is_ok()
             && TcpListener::bind(("127.0.0.1", port + 1)).is_ok();
         if both_free {
+            reserved.insert(port);
             return Ok(port);
         }
     }
