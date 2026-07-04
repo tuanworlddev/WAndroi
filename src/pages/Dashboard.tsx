@@ -1,6 +1,7 @@
 import { useApp, runningCount } from "../store";
 import { Card, Button, EmptyState } from "../components/ui";
 import StatusDot from "../components/StatusDot";
+import SdkStatusCard from "../components/SdkStatusCard";
 
 export default function Dashboard() {
   const { sdkStatus, instances, setPage } = useApp();
@@ -35,6 +36,8 @@ export default function Dashboard() {
           </div>
         </Card>
       </div>
+
+      {!sdkStatus?.ready && <SdkStatusCard />}
 
       <Card
         title="Devices"

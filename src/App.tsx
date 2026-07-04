@@ -1,4 +1,6 @@
+import { useEffect } from "react";
 import { useApp } from "./store";
+import { getSdkStatus, uiLog, errorMessage } from "./api";
 import Sidebar from "./components/Sidebar";
 import TopBar from "./components/TopBar";
 import LogDrawer from "./components/LogDrawer";
@@ -22,7 +24,22 @@ const PAGES = {
 
 export default function App() {
   const page = useApp((s) => s.page);
+  const setSdkStatus = useApp((s) => s.setSdkStatus);
   const PageComponent = PAGES[page];
+
+  useEffect(() => {
+    getSdkStatus()
+      .then((status) => {
+        setSdkStatus(status);
+        uiLog(
+          status.ready ? "info" : "warn",
+          status.ready
+            ? `Android SDK detected at ${status.sdk_root}`
+            : "Android SDK not ready",
+        );
+      })
+      .catch((e) => uiLog("error", errorMessage(e)));
+  }, [setSdkStatus]);
 
   return (
     <div className="flex h-full">
