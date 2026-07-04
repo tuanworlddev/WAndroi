@@ -2,10 +2,14 @@
 
 export type InstanceStatus = "stopped" | "booting" | "running" | "error";
 
+export type EngineType = "qemu" | "microvm";
+
 export interface Instance {
   id: string;
   name: string;
   avd_name: string;
+  /** "qemu" = standard emulator (Google Play); "microvm" = lightweight Waydroid Android in a VZ Linux VM (no Google Play). */
+  engine_type: EngineType;
   android_version: string | null;
   api_level: number | null;
   system_image: string | null;

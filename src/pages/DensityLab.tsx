@@ -8,11 +8,9 @@ import {
   microvmStop,
   microvmHostFreeMb,
   microvmAndroidAvailable,
-  microvmStartAndroid,
   errorMessage,
   notify,
   type VmStatus,
-  type AndroidVm,
 } from "../api";
 import { Card, Button, EmptyState, Spinner } from "../components/ui";
 
@@ -29,8 +27,6 @@ export default function DensityLab() {
   const [ram, setRam] = useState(1024);
   const [busy, setBusy] = useState(false);
   const [androidAvailable, setAndroidAvailable] = useState(false);
-  const [androidBusy, setAndroidBusy] = useState(false);
-  const [androidVm, setAndroidVm] = useState<AndroidVm | null>(null);
 
   const refresh = () => {
     microvmList()
@@ -76,27 +72,6 @@ export default function DensityLab() {
       notify("error", errorMessage(e));
     } finally {
       setBusy(false);
-    }
-  };
-
-  const startAndroid = async () => {
-    setAndroidBusy(true);
-    try {
-      const vm = await microvmStartAndroid("android-1");
-      setAndroidVm(vm);
-      if (vm.android_ready && vm.adb_endpoint) {
-        notify("success", `Android booted — adb attached at ${vm.adb_endpoint}`);
-      } else {
-        notify(
-          "info",
-          "Android VM started; adb not yet reachable (rootfs may need provisioning)",
-        );
-      }
-      refresh();
-    } catch (e) {
-      notify("error", errorMessage(e));
-    } finally {
-      setAndroidBusy(false);
     }
   };
 
@@ -226,26 +201,23 @@ export default function DensityLab() {
             </div>
           </div>
           <Button
-            onClick={startAndroid}
-            disabled={!androidAvailable || androidBusy}
+            onClick={() => (window.location.hash = "#/instances")}
+            disabled={!androidAvailable}
             title={
               androidAvailable
-                ? "Boot real Android 13 in a microVM"
+                ? "Create a lightweight instance in the Instances page"
                 : "Requires the binder kernel (build-kernel-android.sh)"
             }
           >
-            {androidBusy ? <Spinner /> : <Smartphone className="h-4 w-4" />}
-            {androidBusy ? "Booting Android…" : "Launch Android"}
+            <Smartphone className="h-4 w-4" />
+            Create in Instances →
           </Button>
         </div>
-        {androidVm?.adb_endpoint && (
-          <div className="mt-3 rounded-md bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-            {androidVm.android_ready ? "✓ adb attached" : "started"} at{" "}
-            <code>{androidVm.adb_endpoint}</code>
-            {androidVm.android_ready &&
-              " — open the device to use apps, files and the embedded display."}
-          </div>
-        )}
+        <div className="mt-3 text-xs text-gray-500">
+          Real Android is now a first-class instance type: go to{" "}
+          <b>Instances → New lightweight</b> to provision (once) and create
+          Android VMs that appear as ordinary devices across the app.
+        </div>
         {!androidAvailable && (
           <p className="mt-3 text-xs text-gray-400">
             The binder-enabled kernel isn't bundled in this build. Build it with{" "}

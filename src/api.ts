@@ -210,6 +210,14 @@ export const microvmAndroidProvisioned = (id: string) =>
 /** Boot real Android 13 in the VM and attach adb-over-TCP (~30 s). */
 export const microvmStartAndroid = (id: string) =>
   invoke<AndroidVm>("microvm_start_android", { id });
+/** Whether the shared base Android rootfs is provisioned (instances clone it). */
+export const microvmBaseProvisioned = () =>
+  invoke<boolean>("microvm_base_provisioned");
+/** Provision the shared base rootfs once (~20-40 min); emits microvm-provision-progress. */
+export const microvmProvisionBase = () => invoke<void>("microvm_provision_base");
+/** Create a lightweight (microVM/Waydroid) instance from the provisioned base. */
+export const createMicrovmInstance = (name: string) =>
+  invoke<Instance>("create_microvm_instance", { name });
 
 // ---- Embedded display / scrcpy streaming (V1.1) ----
 

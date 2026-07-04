@@ -32,6 +32,7 @@ import {
 import { Card, Button, EmptyState, Spinner } from "../components/ui";
 import StatusDot from "../components/StatusDot";
 import CreateDeviceModal from "../components/CreateDeviceModal";
+import LightweightModal from "../components/LightweightModal";
 import ScreenTools from "../components/ScreenTools";
 
 function InstanceRow({
@@ -96,6 +97,14 @@ function InstanceRow({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 text-sm font-medium">
             {inst.name}
+            {inst.engine_type === "microvm" && (
+              <span
+                className="flex items-center gap-1 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+                title="Lightweight Waydroid Android in a VZ microVM (no Google Play)"
+              >
+                <Smartphone className="size-2.5" /> Lightweight
+              </span>
+            )}
             {inst.status === "booting" && (
               <span className="flex items-center gap-1.5 text-xs font-normal text-amber-500">
                 <Spinner className="size-3" /> Booting Android…
@@ -111,6 +120,7 @@ function InstanceRow({
             {inst.android_version ? `Android ${inst.android_version} · ` : ""}
             {inst.resolution_width}×{inst.resolution_height} ·{" "}
             {Math.round(inst.ram_mb / 1024)} GB · {inst.cpu_cores} cores
+            {inst.engine_type === "microvm" && " · no Google Play"}
           </div>
         </div>
 
@@ -234,7 +244,10 @@ function InstanceRow({
       {showAdvanced && (
         <div className="mt-2 ml-5 space-y-2 rounded-lg bg-gray-50 p-3 text-xs dark:bg-gray-800/50">
           <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-gray-500">
-            <span>AVD: {inst.avd_name}</span>
+            <span>
+              {inst.engine_type === "microvm" ? "Container" : "AVD"}:{" "}
+              {inst.avd_name}
+            </span>
             <span>Serial: {inst.adb_serial ?? "—"}</span>
             <span>PID: {inst.emulator_pid ?? "—"}</span>
             <span>Image: {inst.system_image?.split(";")[1] ?? "—"}</span>
@@ -372,6 +385,7 @@ function InstanceRow({
 export default function Instances() {
   const { instances, sdkStatus } = useApp();
   const [showCreate, setShowCreate] = useState(false);
+  const [showLightweight, setShowLightweight] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
   const [storage, setStorage] = useState<StorageStats | null>(null);
@@ -487,6 +501,14 @@ export default function Instances() {
             </>
           )}
           <Button
+            onClick={() => setShowLightweight(true)}
+            title="Lightweight Waydroid Android in a VZ microVM (~0.3-0.5 GB RAM, no Google Play)"
+          >
+            <span className="flex items-center gap-1.5">
+              <Smartphone className="size-3.5" /> New lightweight
+            </span>
+          </Button>
+          <Button
             variant="primary"
             onClick={() => setShowCreate(true)}
             disabled={!sdkStatus?.ready}
@@ -545,6 +567,9 @@ export default function Instances() {
       </Card>
 
       {showCreate && <CreateDeviceModal onClose={() => setShowCreate(false)} />}
+      {showLightweight && (
+        <LightweightModal onClose={() => setShowLightweight(false)} />
+      )}
     </div>
   );
 }
