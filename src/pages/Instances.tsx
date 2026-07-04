@@ -502,7 +502,7 @@ export default function Instances() {
           )}
           <Button
             onClick={() => setShowLightweight(true)}
-            title="Lightweight Waydroid Android in a VZ microVM (~0.3-0.5 GB RAM, no Google Play)"
+            title="Lightweight Waydroid Android in a VZ microVM (~1 GB RAM, no Google Play)"
           >
             <span className="flex items-center gap-1.5">
               <Smartphone className="size-3.5" /> New lightweight

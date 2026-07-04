@@ -33,7 +33,7 @@ WAndroid runs Android two ways; pick per instance when you create one:
 |---|---|---|
 | Engine | Android Emulator (QEMU) | Waydroid Android in a VZ Linux microVM |
 | Google Play | ✅ yes | ❌ no (GApps-free) |
-| Host RAM / instance | ~2–4 GB | **~0.3–0.5 GB** |
+| Host RAM / instance | ~2–4 GB | **~1 GB (measured)** |
 | GPU | host-accelerated | software |
 | Boot | ~30 s | ~25–30 s |
 | First use | ready | one-time base provisioning (~20–40 min) |
@@ -128,5 +128,3 @@ Full list (per engine): **`docs/known-limitations.md`**. Highlights:
 - Apps enforcing Play Integrity may refuse any emulator; WAndroid does not
   bypass that.
 - Requires Hypervisor.framework (`sysctl kern.hv_support` = 1).
-
-Full list: `docs/research/known-limitations.md`.

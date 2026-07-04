@@ -40,10 +40,10 @@ export default function LightweightModal({ onClose }: { onClose: () => void }) {
     };
   }, []);
 
-  // Each lightweight instance reserves ~4 GB VM allocation but Android inside
-  // uses far less; measured host cost is ~0.3-0.5 GB. Estimate conservatively.
+  // Measured host cost is ~1 GB per running Android instance (VZ commits
+  // lazily; the 4 GB allocation is a ceiling). Estimate conservatively.
   const capacity =
-    freeMb != null ? Math.max(0, Math.floor((freeMb - 500) / 400)) : null;
+    freeMb != null ? Math.max(0, Math.floor((freeMb - 1000) / 1000)) : null;
 
   const provision = async () => {
     setBusy(true);
@@ -87,8 +87,9 @@ export default function LightweightModal({ onClose }: { onClose: () => void }) {
         </div>
 
         <p className="mb-4 text-xs text-gray-500">
-          Runs Android 13 (Waydroid) in a VZ Linux microVM — ~0.3-0.5 GB host RAM
-          each vs ~2.6 GB for a standard emulator.{" "}
+          Runs Android 13 (Waydroid) in a VZ Linux microVM — ~1 GB host RAM
+          each vs ~2.6 GB for a standard emulator, and an instant copy of the
+          base image.{" "}
           <span className="text-amber-600 dark:text-amber-400">
             No Google Play / GApps; software GPU.
           </span>

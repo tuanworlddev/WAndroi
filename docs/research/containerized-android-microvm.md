@@ -25,8 +25,24 @@ end-to-end (including inside the packaged .app):
   live status + guest IP + host-RAM headroom.
 
 Verified live (both via the Rust module and the packaged .app):
-microVM **boots in ~1.8 s**, gets a **NAT IP (192.168.64.x) with internet**,
-costs **~177–253 MB host RAM**. 44 unit tests, 0 clippy warnings.
+a bare Linux microVM **boots in ~1.8 s**, gets a **NAT IP (192.168.64.x) with
+internet**, costs **~177–253 MB host RAM**.
+
+**Measured density (3 full Android instances, 2026-07-04):** cloning the
+provisioned base and booting 3 lightweight instances through the Rust engine
+(`cargo run --example multi_android 3`):
+
+```
+3/3 instances booted + adb-verified (Android 13), ~35-36 s each
+host RAM used by 3 instances: ~2951 MB  (~983 MB each)
+```
+
+So a **full running Android instance costs ~1 GB host RAM** (the whole Android
+userspace — zygote, system_server, services — on top of the ~180 MB VM), vs
+**~2.6 GB for a standard emulator ⇒ ~2.6× lighter per running instance**, and
+each instance is an **instant APFS copy-on-write clone** of the base (near-zero
+extra disk). The ~17× figure applies to *bare* Linux microVMs, not a full
+Android userspace — be precise about which. 51 unit tests, 0 clippy warnings.
 
 ### Approach (b) — binder-enabled kernel: ✅ VERIFIED
 
