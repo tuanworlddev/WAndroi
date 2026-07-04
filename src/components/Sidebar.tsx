@@ -15,7 +15,9 @@ import { useApp } from "../store";
 import type { Page } from "../types";
 import StatusDot from "./StatusDot";
 
-const NAV: { page: Page; label: string; icon: LucideIcon }[] = [
+// `dev: true` items only appear when Developer mode is on (Settings) to keep
+// the default UI uncluttered.
+const NAV: { page: Page; label: string; icon: LucideIcon; dev?: boolean }[] = [
   { page: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { page: "instances", label: "Instances", icon: Smartphone },
   { page: "display", label: "Display", icon: MonitorPlay },
@@ -23,13 +25,15 @@ const NAV: { page: Page; label: string; icon: LucideIcon }[] = [
   { page: "files", label: "Files", icon: FolderOpen },
   { page: "gamepad", label: "Game UX", icon: Gamepad2 },
   { page: "sync", label: "Sync", icon: Link2 },
-  { page: "density", label: "Density Lab", icon: Boxes },
-  { page: "logs", label: "Logs", icon: ScrollText },
+  { page: "density", label: "Density Lab", icon: Boxes, dev: true },
+  { page: "logs", label: "Logs", icon: ScrollText, dev: true },
   { page: "settings", label: "Settings", icon: SettingsIcon },
 ];
 
 export default function Sidebar() {
   const { page, setPage, instances, selectInstance } = useApp();
+  const devMode = useApp((s) => s.settings.developer_mode === "true");
+  const nav = NAV.filter((item) => !item.dev || devMode);
 
   return (
     <aside className="flex w-56 shrink-0 flex-col border-r border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
@@ -46,7 +50,7 @@ export default function Sidebar() {
       </div>
 
       <nav className="px-2">
-        {NAV.map((item) => (
+        {nav.map((item) => (
           <button
             key={item.page}
             onClick={() => setPage(item.page)}

@@ -235,12 +235,13 @@ export default function Settings() {
         </div>
       </Card>
 
-      <Card title="Advanced">
+      <Card title="Developer">
         <label className="flex items-center justify-between text-sm">
           <span>
             Developer mode
             <span className="block text-xs text-gray-400">
-              Enables raw adb shell access and verbose logging
+              Reveals the Logs and Density Lab pages, raw adb shell access and
+              verbose logging. Off by default to keep the UI simple.
             </span>
           </span>
           <input
