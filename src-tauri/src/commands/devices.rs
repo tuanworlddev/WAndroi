@@ -318,17 +318,28 @@ pub async fn stop_instance(app: AppHandle, id: String) -> Result<Instance> {
             emit_changed(&app);
             return Ok(updated);
         }
-        if let Some(serial) = &inst.adb_serial {
-            let adb = state.adb()?;
-            let _ = adb.emu_kill(serial);
-        }
-        // Windowed emulator teardown can take ~15 s; wait up to 30 s.
+        // `emu kill` cleanly shuts a registered emulator down; if it fails (a
+        // port-collided emulator that never registered its console), we fall
+        // back to force-killing the process so stop never hangs "running".
+        let clean_kill = match &inst.adb_serial {
+            Some(serial) => state.adb().and_then(|adb| adb.emu_kill(serial)).is_ok(),
+            None => false,
+        };
         if let Some(pid) = inst.emulator_pid {
-            for _ in 0..60 {
-                if !emulator_manager::process_alive(pid as u32) {
+            let pid = pid as u32;
+            // Graceful window only when the console kill was accepted (windowed
+            // teardown ~15 s); otherwise force-kill promptly.
+            let waits = if clean_kill { 60 } else { 6 };
+            let mut alive = true;
+            for _ in 0..waits {
+                if !emulator_manager::process_alive(pid) {
+                    alive = false;
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            if alive {
+                let _ = emulator_manager::force_kill(pid);
             }
         }
         let updated = state.db.update_instance(
