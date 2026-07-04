@@ -33,6 +33,7 @@ import { Card, Button, EmptyState, Spinner } from "../components/ui";
 import StatusDot from "../components/StatusDot";
 import CreateDeviceModal from "../components/CreateDeviceModal";
 import LightweightModal from "../components/LightweightModal";
+import ProxyEditor from "../components/ProxyEditor";
 import ScreenTools from "../components/ScreenTools";
 
 function InstanceRow({
@@ -376,6 +377,7 @@ function InstanceRow({
               </span>
             )}
           </div>
+          <ProxyEditor instanceId={inst.id} />
         </div>
       )}
     </li>
