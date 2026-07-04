@@ -229,18 +229,10 @@ pub fn start_stream(
     let server = scrcpy_server_path()?;
     let scid = new_scid();
 
-    // 1. Push the server jar.
-    exec::run_ok(
-        &adb,
-        &[
-            "-s",
-            serial,
-            "push",
-            &server.to_string_lossy(),
-            DEVICE_SERVER_PATH,
-        ],
-        None,
-    )?;
+    // 1. Push the server jar — for microVM devices (adb-over-TCP) the bridge can
+    // drop under load, so make sure the device is online first and retry.
+    ensure_device_online(&adb, serial);
+    push_server_with_retry(&adb, serial, &server.to_string_lossy())?;
 
     // 2. Forward a local TCP port to the server's abstract socket.
     let forward = exec::run_ok(
@@ -339,7 +331,7 @@ pub fn start_stream(
         std::thread::spawn(move || {
             let reason = match read_video_stream(&mut sock, &shared, &on_event) {
                 Ok(()) => "stream ended".to_string(),
-                Err(e) => e.to_string(),
+                Err(e) => friendly_stream_error(&e),
             };
             shared.stop.store(true, Ordering::Relaxed);
             on_event(StreamEvent::Closed { reason });
@@ -375,6 +367,57 @@ pub fn start_stream(
 
 fn io_err(e: std::io::Error) -> Error {
     Error::Other(format!("socket error: {e}"))
+}
+
+/// For a TCP (microVM) serial, reconnect adb if the device isn't `device`
+/// state — recovers from a wedged adb-over-TCP bridge. No-op for emulators.
+fn ensure_device_online(adb: &str, serial: &str) {
+    if !serial.contains(':') {
+        return;
+    }
+    let state = exec::run(adb, &["-s", serial, "get-state"], None)
+        .map(|o| o.stdout.trim().to_string())
+        .unwrap_or_default();
+    if state != "device" {
+        let _ = exec::run(adb, &["disconnect", serial], None);
+        let _ = exec::run(adb, &["connect", serial], None);
+        std::thread::sleep(Duration::from_millis(600));
+    }
+}
+
+/// Push the scrcpy server, retrying (and reconnecting a TCP bridge) a few times.
+fn push_server_with_retry(adb: &str, serial: &str, server: &str) -> Result<()> {
+    let mut last: Option<Error> = None;
+    for attempt in 0..3 {
+        match exec::run_ok(
+            adb,
+            &["-s", serial, "push", server, DEVICE_SERVER_PATH],
+            None,
+        ) {
+            Ok(_) => return Ok(()),
+            Err(e) => {
+                last = Some(e);
+                ensure_device_online(adb, serial);
+                std::thread::sleep(Duration::from_millis(400 * (attempt + 1)));
+            }
+        }
+    }
+    Err(Error::Other(format!(
+        "couldn't reach the device to start its screen stream — it may have \
+         disconnected (try Stop then Start). {}",
+        last.map(|e| e.to_string()).unwrap_or_default()
+    )))
+}
+
+/// Turn a low-level read error into something a user can act on. `read_exact`
+/// on a dropped connection is `UnexpectedEof` ("failed to fill whole buffer"),
+/// which is opaque; explain it.
+fn friendly_stream_error(e: &std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::UnexpectedEof {
+        "device disconnected — the stream ended (try Stop then Start)".to_string()
+    } else {
+        e.to_string()
+    }
 }
 
 fn connect_with_retry(port: u16, timeout: Duration) -> Result<TcpStream> {
