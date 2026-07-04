@@ -41,22 +41,22 @@ Key design decisions (grounded in Phase 0 research):
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Research & validation on Apple Silicon | ✅ (docs/research/) |
-| 1 | Tauri skeleton: layout, 6 pages, status bar, log drawer | ⬜ |
-| 2 | `android_sdk.rs` detector + Dashboard SDK card + path picker | ⬜ |
-| 3 | rusqlite DB (`instances`, `settings`) + CRUD commands | ⬜ |
-| 4 | `avd_manager.rs` (list/create/delete/clone + image install w/ progress) | ⬜ |
-| 5 | `emulator_manager.rs` (start/stop/health/force-kill) + status UI | ⬜ |
-| 6 | `adb.rs` controller (install/push/pull/screenshot/launch/…) | ⬜ |
-| 7 | Apps page (Play Store button, drag-drop APK, list/launch/uninstall) | ⬜ |
-| 8 | Files page (browse, transfer, mkdir/rename/delete) | ⬜ |
-| 9 | Screenshot/recording/clipboard | ⬜ |
-| 10 | Multi-instance + resource warnings + clone | ⬜ |
-| 11 | Game UX key mapping (tap/swipe/hold, WASD preset, capture helper) | ⬜ |
-| 12 | Embedded display research report (no code) | ⬜ |
-| 13 | Setup wizard + Settings (incl. dark mode) | ⬜ |
-| 14 | Error handling (thiserror) + JSON logging + log viewer/export | ⬜ |
-| 15 | macOS packaging: DMG, icon, README, release notes | ⬜ |
-| 16 | Tests + QA checklist + FINAL_REPORT.md | ⬜ |
+| 1 | Tauri skeleton: layout, 6 pages, status bar, log drawer | ✅ |
+| 2 | `android_sdk.rs` detector + Dashboard SDK card + path picker | ✅ |
+| 3 | rusqlite DB (`instances`, `settings`) + CRUD commands | ✅ |
+| 4 | `avd_manager.rs` (list/create/delete/clone + image install w/ progress) | ✅ |
+| 5 | `emulator_manager.rs` (start/stop/health/force-kill) + status UI | ✅ |
+| 6 | `adb.rs` controller (install/push/pull/screenshot/launch/…) | ✅ |
+| 7 | Apps page (Play Store button, drag-drop APK, list/launch/uninstall) | ✅ |
+| 8 | Files page (browse, transfer, mkdir/rename/delete) | ✅ |
+| 9 | Screenshot/recording/clipboard | ✅ |
+| 10 | Multi-instance + resource warnings + clone | ✅ |
+| 11 | Game UX key mapping (tap/swipe/hold, WASD preset, capture helper) | ✅ |
+| 12 | Embedded display research report (no code) | ✅ |
+| 13 | Setup wizard + Settings (incl. dark mode) | ✅ |
+| 14 | Error handling (thiserror) + JSON logging + log viewer/export | ✅ |
+| 15 | macOS packaging: DMG, icon, README, release notes | ✅ |
+| 16 | Tests + QA checklist + FINAL_REPORT.md | ✅ |
 
 ## Loop per phase
 
