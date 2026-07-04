@@ -88,3 +88,23 @@ No prerequisites — WAndroid is self-contained.
 
 - [ ] Quit and relaunch → devices, settings, keymap profiles all intact
 - [ ] `~/Library/Application Support/WAndroid/` holds db, config, logs
+
+## Embedded display (V1.1)
+
+- [ ] Start a device → Instances row shows "📺 Display"; click → live Android screen appears in-app within ~2 s
+- [ ] Clicking/dragging on the canvas taps/swipes Android instantly (compare with the 100-300 ms adb feel)
+- [ ] Typing on the keyboard enters text; Enter/Backspace/arrows/Escape(=Back) work
+- [ ] Toolbar Back / Home / Recents / Notifications buttons work
+- [ ] Fullscreen toggle fills the screen; Esc exits
+- [ ] FPS counter rises while interacting (static screen legitimately shows low fps)
+- [ ] Navigating away stops the stream (backend log "stream closed"); the native emulator window is unaffected
+- [ ] Key-mapping profile with mapping active + stream running → taps land with low latency
+
+## Device experience (V1.3)
+
+- [ ] Copy text on Mac → paste inside Android (stream running, clipboard sync on)
+- [ ] Copy text inside Android → paste on Mac
+- [ ] Settings → disable clipboard sync → copying no longer crosses
+- [ ] Enable notification mirroring → post a test notification (`adb shell cmd notification post -S bigtext -t 'Hi' tag 'Body'`) → macOS notification appears within the polling interval
+- [ ] Set GPS coordinates → Google Maps in the emulator shows the location
+- [ ] 📷 Camera button opens the camera app (virtual scene)

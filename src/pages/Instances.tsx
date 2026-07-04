@@ -9,6 +9,8 @@ import {
   deleteDevice,
   cloneDevice,
   getHostResources,
+  setGpsLocation,
+  openCamera,
   errorMessage,
   notify,
 } from "../api";
@@ -22,6 +24,9 @@ function InstanceRow({ inst }: { inst: Instance }) {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [cloneName, setCloneName] = useState<string | null>(null);
+  const [gps, setGps] = useState({ lat: "21.0285", lng: "105.8542" });
+  const selectInstance = useApp((s) => s.selectInstance);
+  const setPage = useApp((s) => s.setPage);
 
   const act = async (fn: () => Promise<unknown>, okMsg?: string) => {
     setBusy(true);
@@ -94,17 +99,29 @@ function InstanceRow({ inst }: { inst: Instance }) {
             </Button>
           )}
           {inst.status === "running" && (
-            <Button
-              onClick={() =>
-                act(async () => {
-                  await stopInstance(inst.id);
-                  await startInstance(inst.id);
-                }, `Restarting "${inst.name}"`)
-              }
-              disabled={busy}
-            >
-              Restart
-            </Button>
+            <>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  selectInstance(inst.id);
+                  setPage("display");
+                }}
+                title="Open the embedded display (low-latency)"
+              >
+                📺 Display
+              </Button>
+              <Button
+                onClick={() =>
+                  act(async () => {
+                    await stopInstance(inst.id);
+                    await startInstance(inst.id);
+                  }, `Restarting "${inst.name}"`)
+                }
+                disabled={busy}
+              >
+                Restart
+              </Button>
+            </>
           )}
           <Button
             variant="ghost"
@@ -117,8 +134,50 @@ function InstanceRow({ inst }: { inst: Instance }) {
       </div>
 
       {inst.status === "running" && (
-        <div className="mt-2 ml-5">
+        <div className="mt-2 ml-5 space-y-2">
           <ScreenTools instanceId={inst.id} />
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="text-gray-400">Sensors:</span>
+            <input
+              className="w-24 rounded border border-gray-200 bg-white px-2 py-1 dark:border-gray-700 dark:bg-gray-900"
+              value={gps.lat}
+              onChange={(e) => setGps({ ...gps, lat: e.target.value })}
+              placeholder="latitude"
+              title="Latitude (-90..90)"
+            />
+            <input
+              className="w-24 rounded border border-gray-200 bg-white px-2 py-1 dark:border-gray-700 dark:bg-gray-900"
+              value={gps.lng}
+              onChange={(e) => setGps({ ...gps, lng: e.target.value })}
+              placeholder="longitude"
+              title="Longitude (-180..180)"
+            />
+            <Button
+              onClick={() => {
+                const lat = parseFloat(gps.lat);
+                const lng = parseFloat(gps.lng);
+                if (Number.isNaN(lat) || Number.isNaN(lng)) {
+                  notify("error", "Enter numeric coordinates");
+                  return;
+                }
+                act(
+                  () => setGpsLocation(inst.id, lat, lng),
+                  `GPS set to ${lat}, ${lng}`,
+                );
+              }}
+              disabled={busy}
+              title="Send a GPS fix to the emulator (emulator-only feature)"
+            >
+              📍 Set location
+            </Button>
+            <Button
+              onClick={() => act(() => openCamera(inst.id), "Camera opened")}
+              disabled={busy}
+              title="Opens the camera app (emulator virtual scene)"
+            >
+              📷 Camera
+            </Button>
+          </div>
         </div>
       )}
 

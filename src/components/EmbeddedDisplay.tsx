@@ -1,0 +1,323 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  startScreenStream,
+  stopScreenStream,
+  sendTouch,
+  sendKey,
+  sendText,
+  sendDeviceControl,
+  errorMessage,
+  notify,
+  type StreamPacket,
+} from "../api";
+import { Button, Spinner } from "./ui";
+
+/** Android keycodes for non-printable keys (printable text goes as text). */
+const ANDROID_KEYCODES: Record<string, number> = {
+  Enter: 66,
+  Backspace: 67,
+  Delete: 112,
+  Tab: 61,
+  Escape: 4, // BACK
+  ArrowUp: 19,
+  ArrowDown: 20,
+  ArrowLeft: 21,
+  ArrowRight: 22,
+  Home: 122,
+  End: 123,
+  PageUp: 92,
+  PageDown: 93,
+};
+
+/** avc1 codec string from the first SPS NAL in an Annex B config packet. */
+function codecFromSps(config: Uint8Array): string {
+  for (let i = 0; i + 4 < config.length - 3; i++) {
+    if (
+      config[i] === 0 &&
+      config[i + 1] === 0 &&
+      config[i + 2] === 1 &&
+      (config[i + 3] & 0x1f) === 7
+    ) {
+      const p = config[i + 4];
+      const c = config[i + 5];
+      const l = config[i + 6];
+      const hex = (n: number) => n.toString(16).padStart(2, "0");
+      return `avc1.${hex(p)}${hex(c)}${hex(l)}`;
+    }
+  }
+  return "avc1.42C02A"; // baseline fallback (matches the emulator's encoder)
+}
+
+interface DisplayState {
+  phase: "connecting" | "streaming" | "error" | "closed";
+  detail?: string;
+}
+
+export default function EmbeddedDisplay({
+  instanceId,
+}: {
+  instanceId: string;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [state, setState] = useState<DisplayState>({ phase: "connecting" });
+  const [videoSize, setVideoSize] = useState({ w: 0, h: 0 });
+  const [fps, setFps] = useState(0);
+
+  // Decode pipeline state kept in refs (not React state — 60 Hz churn).
+  const decoderRef = useRef<VideoDecoder | null>(null);
+  const configRef = useRef<Uint8Array | null>(null);
+  const configuredRef = useRef(false);
+  const frameTimesRef = useRef<number[]>([]);
+  const pointerDownRef = useRef(false);
+  const lastMoveSentRef = useRef(0);
+
+  const drawFrame = useCallback((frame: VideoFrame) => {
+    const canvas = canvasRef.current;
+    if (!canvas) {
+      frame.close();
+      return;
+    }
+    if (
+      canvas.width !== frame.displayWidth ||
+      canvas.height !== frame.displayHeight
+    ) {
+      canvas.width = frame.displayWidth;
+      canvas.height = frame.displayHeight;
+    }
+    const ctx = canvas.getContext("2d");
+    ctx?.drawImage(frame, 0, 0);
+    frame.close();
+
+    const now = performance.now();
+    const times = frameTimesRef.current;
+    times.push(now);
+    while (times.length > 0 && times[0] < now - 2000) times.shift();
+    setFps(Math.round(times.length / 2));
+  }, []);
+
+  const handlePacket = useCallback((packet: StreamPacket) => {
+    switch (packet.kind) {
+      case "session": {
+        const view = new DataView(
+          packet.payload.buffer,
+          packet.payload.byteOffset,
+        );
+        const w = view.getUint32(0, true);
+        const h = view.getUint32(4, true);
+        setVideoSize({ w, h });
+        break;
+      }
+      case "config": {
+        configRef.current = packet.payload.slice();
+        const decoder = decoderRef.current;
+        if (decoder && !configuredRef.current) {
+          decoder.configure({
+            codec: codecFromSps(packet.payload),
+            optimizeForLatency: true,
+            hardwareAcceleration: "prefer-hardware",
+          });
+          configuredRef.current = true;
+        }
+        break;
+      }
+      case "frame": {
+        const decoder = decoderRef.current;
+        if (!decoder || !configuredRef.current) return;
+        if (decoder.state !== "configured") return;
+        let data = packet.payload;
+        // Annex B: prepend SPS/PPS to keyframes so seeks/restarts decode.
+        if (packet.keyframe && configRef.current) {
+          const merged = new Uint8Array(configRef.current.length + data.length);
+          merged.set(configRef.current, 0);
+          merged.set(data, configRef.current.length);
+          data = merged;
+        }
+        try {
+          decoder.decode(
+            new EncodedVideoChunk({
+              type: packet.keyframe ? "key" : "delta",
+              timestamp: packet.ptsUs,
+              data,
+            }),
+          );
+          setState((s) =>
+            s.phase === "streaming" ? s : { phase: "streaming" },
+          );
+        } catch (e) {
+          setState({ phase: "error", detail: String(e) });
+        }
+        break;
+      }
+      case "closed":
+        setState({
+          phase: "closed",
+          detail: new TextDecoder().decode(packet.payload),
+        });
+        break;
+    }
+  }, []);
+
+  // Stream + decoder lifecycle.
+  useEffect(() => {
+    if (typeof VideoDecoder === "undefined") {
+      setState({
+        phase: "error",
+        detail:
+          "WebCodecs is not available in this WebView (macOS 13.3+ required)",
+      });
+      return;
+    }
+    const decoder = new VideoDecoder({
+      output: drawFrame,
+      error: (e) => setState({ phase: "error", detail: e.message }),
+    });
+    decoderRef.current = decoder;
+    configuredRef.current = false;
+
+    startScreenStream(instanceId, handlePacket).catch((e) =>
+      setState({ phase: "error", detail: errorMessage(e) }),
+    );
+
+    return () => {
+      stopScreenStream(instanceId).catch(() => {});
+      if (decoder.state !== "closed") decoder.close();
+      decoderRef.current = null;
+    };
+  }, [instanceId, drawFrame, handlePacket]);
+
+  // ---- Input: pointer → touch ----
+  const videoCoords = (
+    e: React.PointerEvent,
+  ): { x: number; y: number } | null => {
+    const canvas = canvasRef.current;
+    if (!canvas || videoSize.w === 0) return null;
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.round(((e.clientX - rect.left) / rect.width) * videoSize.w);
+    const y = Math.round(((e.clientY - rect.top) / rect.height) * videoSize.h);
+    if (x < 0 || y < 0 || x >= videoSize.w || y >= videoSize.h) return null;
+    return { x, y };
+  };
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    const p = videoCoords(e);
+    if (!p) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    pointerDownRef.current = true;
+    sendTouch(instanceId, p.x, p.y, "down").catch(() => {});
+  };
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (!pointerDownRef.current) return;
+    const now = performance.now();
+    if (now - lastMoveSentRef.current < 12) return; // ~80 Hz cap
+    lastMoveSentRef.current = now;
+    const p = videoCoords(e);
+    if (p) sendTouch(instanceId, p.x, p.y, "move").catch(() => {});
+  };
+  const onPointerUp = (e: React.PointerEvent) => {
+    if (!pointerDownRef.current) return;
+    pointerDownRef.current = false;
+    const p = videoCoords(e);
+    if (p) sendTouch(instanceId, p.x, p.y, "up").catch(() => {});
+  };
+
+  // ---- Input: keyboard ----
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    e.preventDefault();
+    const keycode = ANDROID_KEYCODES[e.key];
+    if (keycode !== undefined) {
+      sendKey(instanceId, keycode, true).catch(() => {});
+      sendKey(instanceId, keycode, false).catch(() => {});
+    } else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) {
+      sendText(instanceId, e.key).catch(() => {});
+    }
+  };
+
+  const toggleFullscreen = () => {
+    const el = containerRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void el.requestFullscreen();
+  };
+
+  const control = (action: string) =>
+    sendDeviceControl(instanceId, action).catch((e) =>
+      notify("error", errorMessage(e)),
+    );
+
+  return (
+    <div
+      ref={containerRef}
+      className="flex h-full min-h-0 flex-col rounded-xl bg-gray-950 p-2"
+    >
+      <div className="relative flex min-h-0 flex-1 items-center justify-center">
+        {state.phase === "connecting" && (
+          <div className="absolute inset-0 flex items-center justify-center gap-2 text-sm text-gray-400">
+            <Spinner /> Connecting to display…
+          </div>
+        )}
+        {(state.phase === "error" || state.phase === "closed") && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-sm text-gray-400">
+            <span>
+              {state.phase === "error" ? "Display error" : "Stream ended"}
+            </span>
+            {state.detail && (
+              <span className="max-w-md text-center text-xs text-gray-500">
+                {state.detail}
+              </span>
+            )}
+          </div>
+        )}
+        <canvas
+          ref={canvasRef}
+          tabIndex={0}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+          onKeyDown={onKeyDown}
+          className="max-h-full max-w-full cursor-crosshair rounded-lg outline-none focus:ring-2 focus:ring-emerald-500"
+          style={{
+            aspectRatio:
+              videoSize.w > 0 ? `${videoSize.w} / ${videoSize.h}` : undefined,
+          }}
+        />
+      </div>
+
+      <div className="mt-2 flex items-center justify-between px-1">
+        <div className="flex gap-1">
+          <Button variant="ghost" onClick={() => control("back")} title="Back">
+            ◁
+          </Button>
+          <Button variant="ghost" onClick={() => control("home")} title="Home">
+            ○
+          </Button>
+          <Button
+            variant="ghost"
+            onClick={() => control("app_switch")}
+            title="Recent apps"
+          >
+            ▢
+          </Button>
+          <Button
+            variant="ghost"
+            onClick={() => control("notifications")}
+            title="Notifications"
+          >
+            ▽
+          </Button>
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="text-[11px] text-gray-500">
+            {state.phase === "streaming"
+              ? `${videoSize.w}×${videoSize.h} · ${fps} fps · ~10 ms input`
+              : ""}
+          </span>
+          <Button variant="ghost" onClick={toggleFullscreen} title="Fullscreen">
+            ⛶
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

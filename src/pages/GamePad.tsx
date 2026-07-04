@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { KeyMapping, KeymapProfile } from "../types";
-import { adb, errorMessage, notify } from "../api";
+import { adb, sendSwipe, sendTouch, errorMessage, notify } from "../api";
 import { Card, Button, EmptyState, Spinner } from "../components/ui";
 import InstanceSelector from "../components/InstanceSelector";
 
@@ -146,24 +146,22 @@ export default function GamePad() {
       if (!mapping) return;
       e.preventDefault();
       if (mapping.kind === "tap") {
-        adb.tap(instanceId, mapping.x, mapping.y).catch(() => {});
+        sendTouch(instanceId, mapping.x, mapping.y, "tap").catch(() => {});
       } else if (mapping.kind === "swipe") {
-        adb
-          .swipe(
-            instanceId,
-            mapping.x,
-            mapping.y,
-            mapping.x2 ?? mapping.x,
-            mapping.y2 ?? mapping.y,
-            mapping.duration_ms ?? 200,
-          )
-          .catch(() => {});
+        sendSwipe(
+          instanceId,
+          mapping.x,
+          mapping.y,
+          mapping.x2 ?? mapping.x,
+          mapping.y2 ?? mapping.y,
+          mapping.duration_ms ?? 200,
+        ).catch(() => {});
       } else if (mapping.kind === "hold" && !held.has(key)) {
-        adb.tap(instanceId, mapping.x, mapping.y).catch(() => {});
+        sendTouch(instanceId, mapping.x, mapping.y, "tap").catch(() => {});
         held.set(
           key,
           setInterval(() => {
-            adb.tap(instanceId, mapping.x, mapping.y).catch(() => {});
+            sendTouch(instanceId, mapping.x, mapping.y, "tap").catch(() => {});
           }, mapping.duration_ms ?? 150),
         );
       }

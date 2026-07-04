@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "../store";
-import { getSettings, updateSetting, errorMessage, notify } from "../api";
+import {
+  configureNotificationMirroring,
+  getSettings,
+  updateSetting,
+  errorMessage,
+  notify,
+} from "../api";
 import { Card, Button } from "../components/ui";
 import SetupCard from "../components/SetupCard";
 import { applyTheme } from "../theme";
@@ -144,6 +150,70 @@ export default function Settings() {
               Choose…
             </Button>
           </div>
+        </div>
+      </Card>
+
+      <Card title="Device experience">
+        <div className="space-y-3 text-sm">
+          <label className="flex items-center justify-between">
+            <span>
+              Clipboard sync
+              <span className="block text-xs text-gray-400">
+                Bidirectional Mac ⇄ Android clipboard while the embedded display
+                is streaming
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              className="size-4 accent-emerald-600"
+              checked={settings.clipboard_sync !== "false"}
+              onChange={(e) =>
+                set("clipboard_sync", e.target.checked ? "true" : "false")
+              }
+            />
+          </label>
+          <label className="flex items-center justify-between">
+            <span>
+              Notification mirroring
+              <span className="block text-xs text-gray-400">
+                Forward Android notifications to the macOS Notification Center
+                (poll-based)
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              className="size-4 accent-emerald-600"
+              checked={settings.notification_mirroring === "true"}
+              onChange={(e) => {
+                const enabled = e.target.checked;
+                set("notification_mirroring", enabled ? "true" : "false");
+                configureNotificationMirroring(
+                  enabled,
+                  Number(settings.notification_interval ?? "5"),
+                ).catch((err) => notify("error", errorMessage(err)));
+              }}
+            />
+          </label>
+          <label className="flex items-center justify-between">
+            <span>Notification polling interval</span>
+            <select
+              className={field}
+              value={settings.notification_interval ?? "5"}
+              onChange={(e) => {
+                set("notification_interval", e.target.value);
+                configureNotificationMirroring(
+                  settings.notification_mirroring === "true",
+                  Number(e.target.value),
+                ).catch(() => {});
+              }}
+            >
+              {[2, 5, 10, 30].map((s) => (
+                <option key={s} value={s}>
+                  {s} s
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
       </Card>
 

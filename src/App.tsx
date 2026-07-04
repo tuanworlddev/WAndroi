@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useApp } from "./store";
 import {
+  configureNotificationMirroring,
   getSdkStatus,
   getSettings,
   listInstances,
@@ -21,6 +22,7 @@ import Toaster from "./components/Toaster";
 import Dashboard from "./pages/Dashboard";
 import Instances from "./pages/Instances";
 import Apps from "./pages/Apps";
+import Display from "./pages/Display";
 import Files from "./pages/Files";
 import GamePad from "./pages/GamePad";
 import Settings from "./pages/Settings";
@@ -29,6 +31,7 @@ import Logs from "./pages/Logs";
 const PAGES = {
   dashboard: Dashboard,
   instances: Instances,
+  display: Display,
   apps: Apps,
   files: Files,
   gamepad: GamePad,
@@ -49,6 +52,13 @@ export default function App() {
       .then((s) => {
         setSettings(s);
         applyTheme(s.theme ?? "system");
+        // Restore notification mirroring across restarts.
+        if (s.notification_mirroring === "true") {
+          configureNotificationMirroring(
+            true,
+            Number(s.notification_interval ?? "5"),
+          ).catch(console.error);
+        }
       })
       .catch(console.error);
     const unwatch = watchSystemTheme(

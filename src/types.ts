@@ -93,6 +93,7 @@ export interface OperationRecord {
 export type Page =
   | "dashboard"
   | "instances"
+  | "display"
   | "apps"
   | "files"
   | "gamepad"

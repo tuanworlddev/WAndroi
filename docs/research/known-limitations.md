@@ -69,3 +69,26 @@ Living document — updated per phase. Last update: Phase 0 (2026-07-04).
 15. **Runtime updates.** The bundled emulator/platform-tools versions are
     frozen at build time. The Repair action reinstalls from the bundle; a
     future updater could pull newer stable builds from Google's repository.
+
+## V1.1 / V1.3 (embedded display & device experience)
+
+16. **Embedded display requires WebCodecs** (WKWebView on macOS 13.3+). The
+    stream is H.264-only (matches the emulator encoder); decode is
+    hardware-backed via VideoToolbox inside WebKit.
+17. **scrcpy sends frames only when the screen changes** — a static screen
+    shows a low FPS number by design; interaction immediately raises it.
+18. **Input latency**: embedded display + scrcpy control ≈ 5–15 ms;
+    key-mapping profiles use the same path when a stream is active and fall
+    back to `adb shell input` (100–300 ms) otherwise.
+19. **Notification mirroring is poll-based** (`dumpsys notification`) with a
+    2–60 s interval; notifications arriving and clearing between polls are
+    missed, and clicking the macOS notification does not open the Android
+    app. A push implementation needs a helper APK with a
+    NotificationListenerService streaming over an ADB socket (planned).
+20. **Virtual camera**: the camera button opens the emulator's virtual-scene
+    camera; the Mac webcam is not injected yet (plan:
+    docs/research/virtual-camera-macos.md).
+21. **GPS spoofing is emulator-only** (`adb emu geo fix`); GPX route
+    simulation is not implemented yet.
+22. **Clipboard sync** is text-only (scrcpy protocol limitation) and active
+    only while at least one stream is running.

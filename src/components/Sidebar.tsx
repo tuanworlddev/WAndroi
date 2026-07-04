@@ -5,6 +5,7 @@ import StatusDot from "./StatusDot";
 const NAV: { page: Page; label: string; icon: string }[] = [
   { page: "dashboard", label: "Dashboard", icon: "▦" },
   { page: "instances", label: "Instances", icon: "▤" },
+  { page: "display", label: "Display", icon: "📺" },
   { page: "apps", label: "Apps", icon: "◱" },
   { page: "files", label: "Files", icon: "🗀" },
   { page: "gamepad", label: "Game UX", icon: "🎮" },

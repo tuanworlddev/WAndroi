@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   Instance,
   InstalledApp,
@@ -166,3 +166,95 @@ export const adb = {
 
 export const getOperationHistory = () =>
   invoke<OperationRecord[]>("get_operation_history");
+
+// ---- Embedded display / scrcpy streaming (V1.1) ----
+
+export interface StreamStats {
+  running: boolean;
+  width: number;
+  height: number;
+  frames: number;
+  bytes: number;
+  fps: number;
+  keyframes: number;
+}
+
+/** Binary packets from the backend stream channel. */
+export interface StreamPacket {
+  kind: "session" | "config" | "frame" | "closed";
+  keyframe: boolean;
+  ptsUs: number;
+  payload: Uint8Array;
+}
+
+function parseStreamPacket(data: ArrayBuffer): StreamPacket {
+  const view = new DataView(data);
+  const kinds = ["session", "config", "frame", "closed"] as const;
+  return {
+    kind: kinds[view.getUint8(0)] ?? "closed",
+    keyframe: (view.getUint8(1) & 1) === 1,
+    ptsUs: Number(view.getBigUint64(4, true)),
+    payload: new Uint8Array(data, 12),
+  };
+}
+
+export async function startScreenStream(
+  instanceId: string,
+  onPacket: (packet: StreamPacket) => void,
+): Promise<void> {
+  const channel = new Channel<ArrayBuffer>();
+  channel.onmessage = (data) => {
+    if (data instanceof ArrayBuffer) onPacket(parseStreamPacket(data));
+  };
+  await invoke("start_screen_stream", { instanceId, channel });
+}
+
+export const stopScreenStream = (instanceId: string) =>
+  invoke<void>("stop_screen_stream", { instanceId });
+
+export const getStreamStatus = (instanceId: string) =>
+  invoke<StreamStats | null>("get_stream_status", { instanceId });
+
+// Low-latency input (scrcpy control when streaming, adb fallback otherwise).
+export const sendTouch = (
+  instanceId: string,
+  x: number,
+  y: number,
+  action: "down" | "up" | "move" | "tap",
+) => invoke<void>("send_touch_event", { instanceId, x, y, action });
+
+export const sendSwipe = (
+  instanceId: string,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  durationMs: number,
+) =>
+  invoke<void>("send_swipe_event", { instanceId, x1, y1, x2, y2, durationMs });
+
+export const sendKey = (instanceId: string, keycode: number, down: boolean) =>
+  invoke<void>("send_key_event", { instanceId, keycode, down });
+
+export const sendText = (instanceId: string, text: string) =>
+  invoke<void>("send_text_input", { instanceId, text });
+
+export const sendDeviceControl = (instanceId: string, action: string) =>
+  invoke<void>("send_device_control", { instanceId, action });
+
+// ---- V1.3 device extras ----
+
+export const setGpsLocation = (
+  instanceId: string,
+  latitude: number,
+  longitude: number,
+) => invoke<void>("set_gps_location", { instanceId, latitude, longitude });
+
+export const openCamera = (instanceId: string) =>
+  invoke<void>("open_camera", { instanceId });
+
+export const configureNotificationMirroring = (
+  enabled: boolean,
+  intervalSecs: number,
+) =>
+  invoke<void>("configure_notification_mirroring", { enabled, intervalSecs });
