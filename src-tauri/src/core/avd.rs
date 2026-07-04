@@ -266,7 +266,39 @@ pub fn clone_avd(source: &str, target: &str) -> Result<()> {
         return Err(Error::Other(format!("target AVD {target} already exists")));
     }
 
+    // Copy-on-write clone: the multi-GB userdata overlay is NOT copied.
+    // The source's live overlay is frozen into a shared base
+    // (~/…/WAndroid/base-images/) and both source and clone continue as
+    // cheap deltas on top of it (see qcow2_manager).
+    let src_userdata = src_dir.join("userdata-qemu.img.qcow2");
+    let cow_base = if src_userdata.is_file() {
+        let base_name = format!("{source}-userdata");
+        let bases = super::qcow2_manager::base_images_dir();
+        let base_path = bases.join(format!("{base_name}.qcow2"));
+        let base = if base_path.is_file() {
+            base_path // source was frozen by an earlier clone; reuse
+        } else {
+            super::qcow2_manager::freeze_userdata_as_base(&src_dir, &base_name)?
+        };
+        Some(base)
+    } else {
+        None
+    };
+
     copy_dir_recursive(&src_dir, &dst_dir)?;
+
+    if let Some(base) = &cow_base {
+        // Replace the copied (now tiny, freshly forked) overlay with the
+        // clone's own delta on the shared base.
+        let dst_userdata = dst_dir.join("userdata-qemu.img.qcow2");
+        let _ = std::fs::remove_file(&dst_userdata);
+        super::qcow2_manager::create_overlay(base, &dst_userdata)?;
+        log::info!(
+            target: "avd",
+            "clone {target}: COW overlay on {}",
+            base.display()
+        );
+    }
 
     // Root ini: same target, new paths.
     let api_target = std::fs::read_to_string(avd_ini(source))?

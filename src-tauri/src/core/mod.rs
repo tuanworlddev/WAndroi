@@ -11,6 +11,7 @@ pub mod images;
 pub mod logging;
 pub mod notifications;
 pub mod paths;
+pub mod qcow2_manager;
 pub mod scrcpy_control;
 pub mod scrcpy_video;
 pub mod sdk_internal;
