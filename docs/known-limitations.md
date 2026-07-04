@@ -4,7 +4,7 @@
 
 The lightweight engine boots real Android 13 (LineageOS, API 33) in a
 macOS Virtualization.framework Linux microVM. It trades features for
-density (~1 GB host RAM per instance (measured) vs ~2–4 GB for the standard
+density (~1–2 GB host RAM per instance, capped at a 2 GB VM, vs ~2–4 GB for the standard
 emulator). Current limitations:
 
 - **No Google Play / GApps.** The image is deliberately GApps-free

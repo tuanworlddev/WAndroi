@@ -33,7 +33,7 @@ WAndroid runs Android two ways; pick per instance when you create one:
 |---|---|---|
 | Engine | Android Emulator (QEMU) | Waydroid Android in a VZ Linux microVM |
 | Google Play | ✅ yes | ❌ no (GApps-free) |
-| Host RAM / instance | ~2–4 GB | **~1 GB (measured)** |
+| Host RAM / instance | ~2–4 GB | **~1–2 GB (2 GB cap)** |
 | GPU | host-accelerated | software |
 | Boot | ~30 s | ~25–30 s |
 | First use | ready | one-time base provisioning (~20–40 min) |

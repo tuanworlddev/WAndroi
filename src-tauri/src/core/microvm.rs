@@ -77,7 +77,9 @@ impl VmConfig {
             .ok_or_else(|| Error::Other("Android guest initramfs missing".into()))?;
         Ok(Self {
             id: id.into(),
-            cpu_count: 4,
+            // 2 vCPUs: enough for Android, and with several instances 4-each
+            // oversubscribed the host cores for no gain.
+            cpu_count: 2,
             memory_mb,
             kernel_image: kernel,
             initrd,

@@ -250,7 +250,11 @@ pub fn start(id: &str) -> Result<AndroidVm> {
     let vm_dir = microvm::microvm_dir().join(id);
     let initrd = build_android_initrd(&vm_dir)?;
 
-    let mut cfg = VmConfig::android(id, 4096)?;
+    // 2 GB is enough for Android 13/Waydroid and keeps the per-instance host
+    // footprint down so more fit in RAM (a running instance uses roughly its
+    // allocation as Android's page cache/heap grow into it — 4 GB each meant
+    // only ~3-4 fit on 24 GB and the rest swapped, hanging their adb).
+    let mut cfg = VmConfig::android(id, 2048)?;
     cfg.initrd = initrd;
     cfg.rootfs = Some(rootfs);
     cfg.cmdline = "console=hvc0".into();
@@ -393,7 +397,7 @@ mod tests {
     fn recommended_config_or_build_error() {
         match recommended_config("vm1") {
             Ok(cfg) => {
-                assert_eq!(cfg.cpu_count, 4);
+                assert_eq!(cfg.cpu_count, 2);
                 assert!(cfg.memory_mb >= 2048);
                 assert!(cfg.rootfs.is_some());
             }
