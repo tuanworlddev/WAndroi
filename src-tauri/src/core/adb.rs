@@ -324,12 +324,14 @@ fn parse_install_failure(combined: &str) -> String {
 }
 
 /// Parse `ls -lla` output from Android toybox.
-/// Format: `-rw-rw---- 1 u0_a123 media_rw   1024 2026-07-04 10:44 name with spaces`
+/// Older format: `-rw-rw---- 1 u0_a123 media_rw 1024 2026-07-04 10:44 name`
+/// Newer format: `-rw-rw---- 1 u0_a123 media_rw 1024 2026-07-04 10:44:24.000000041 +0700 name`
 pub fn parse_ls_output(output: &str, base_path: &str) -> Vec<RemoteFile> {
     let base = base_path.trim_end_matches('/');
     output
         .lines()
         .filter_map(|line| {
+            let line = line.trim_end_matches('\r');
             let cols: Vec<&str> = line.split_whitespace().collect();
             if cols.len() < 8 || line.starts_with("total") {
                 return None;
@@ -342,9 +344,20 @@ pub fn parse_ls_output(output: &str, base_path: &str) -> Vec<RemoteFile> {
             let size: i64 = cols[4].parse().unwrap_or(0);
             let date = cols[5];
             let time = cols[6];
-            // Name = everything after the time column (handles spaces).
-            let time_pos = line.find(&format!("{date} {time}"))?;
-            let mut name = line[time_pos + date.len() + 1 + time.len()..].trim();
+            // Optional timezone column (e.g. "+0700") between time and name.
+            let tz = cols.get(7).filter(|c| {
+                c.len() == 5
+                    && (c.starts_with('+') || c.starts_with('-'))
+                    && c[1..].chars().all(|ch| ch.is_ascii_digit())
+            });
+
+            // Name = everything after the last timestamp column (handles spaces).
+            let stamp = match tz {
+                Some(tz) => format!("{date} {time} {tz}"),
+                None => format!("{date} {time}"),
+            };
+            let pos = line.find(&stamp)?;
+            let mut name = line[pos + stamp.len()..].trim();
             // Symlinks: "name -> target"
             if kind == 'l' {
                 if let Some(arrow) = name.find(" -> ") {
@@ -354,12 +367,14 @@ pub fn parse_ls_output(output: &str, base_path: &str) -> Vec<RemoteFile> {
             if name == "." || name == ".." || name.is_empty() {
                 return None;
             }
+            // Display time without sub-second precision.
+            let short_time = time.split('.').next().unwrap_or(time);
             Some(RemoteFile {
                 name: name.to_string(),
                 path: format!("{base}/{name}"),
                 is_dir: kind == 'd',
                 size,
-                modified: format!("{date} {time}"),
+                modified: format!("{date} {short_time}"),
             })
         })
         .collect()
@@ -377,6 +392,24 @@ mod tests {
         assert_eq!(devices[0].serial, "emulator-5554");
         assert_eq!(devices[0].state, "device");
         assert_eq!(devices[1].state, "offline");
+    }
+
+    #[test]
+    fn parses_ls_output_with_nanoseconds_and_timezone() {
+        let out = "\
+total 104
+-rw-rw---- 1 u0_a215 media_rw 79732 2026-07-04 10:44:24.000000041 +0700 rec_test.mp4
+-rw-rw---- 1 u0_a215 media_rw    19 2026-07-04 10:43:57.000000000 +0700 my test file.txt
+drwxrwx--- 2 media_rw media_rw  4096 2026-07-02 12:00:00.000000000 +0700 Sub Dir
+";
+        let files = parse_ls_output(out, "/sdcard/Download");
+        assert_eq!(files.len(), 3);
+        assert_eq!(files[0].name, "rec_test.mp4");
+        assert_eq!(files[0].size, 79732);
+        assert_eq!(files[0].modified, "2026-07-04 10:44:24");
+        assert_eq!(files[1].name, "my test file.txt");
+        assert!(files[2].is_dir);
+        assert_eq!(files[2].name, "Sub Dir");
     }
 
     #[test]

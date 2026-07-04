@@ -1,5 +1,9 @@
 mod commands;
-mod core;
+pub mod core;
+
+/// Alias for external consumers (examples, integration tests) to avoid any
+/// ambiguity with the built-in `core` crate.
+pub use crate::core as core_api;
 
 use commands::sdk::AppState;
 

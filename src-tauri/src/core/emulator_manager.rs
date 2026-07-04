@@ -44,7 +44,7 @@ pub fn spawn_emulator(emulator_path: &str, opts: &StartOptions) -> Result<u32> {
     let log_err = log_file.try_clone()?;
 
     let port_str = opts.port.to_string();
-    let child = Command::new(emulator_path)
+    let mut child = Command::new(emulator_path)
         .args([
             "-avd",
             &opts.avd_name,
@@ -60,7 +60,13 @@ pub fn spawn_emulator(emulator_path: &str, opts: &StartOptions) -> Result<u32> {
         .stdin(Stdio::null())
         .spawn()
         .map_err(|e| Error::Other(format!("failed to start emulator: {e}")))?;
-    Ok(child.id())
+    let pid = child.id();
+    // Reap the child when it exits. Without this it lingers as a zombie and
+    // `kill(pid, 0)` keeps reporting it alive, breaking status detection.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(pid)
 }
 
 /// Poll `sys.boot_completed` until the guest is fully booted.

@@ -186,9 +186,9 @@ pub async fn stop_instance(app: AppHandle, id: String) -> Result<Instance> {
             let adb = state.adb()?;
             let _ = adb.emu_kill(serial);
         }
-        // Give the process a few seconds to exit before reporting.
+        // Windowed emulator teardown can take ~15 s; wait up to 30 s.
         if let Some(pid) = inst.emulator_pid {
-            for _ in 0..10 {
+            for _ in 0..60 {
                 if !emulator_manager::process_alive(pid as u32) {
                     break;
                 }
