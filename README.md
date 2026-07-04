@@ -25,11 +25,33 @@ write (formats validated against real AVDs — see `docs/research/`).
 Everything lives in WAndroid's own data folder; an existing Android Studio
 installation is neither needed nor touched.
 
+## Two engines
+
+WAndroid runs Android two ways; pick per instance when you create one:
+
+| | **Standard** (`qemu`) | **Lightweight** (`microvm`) |
+|---|---|---|
+| Engine | Android Emulator (QEMU) | Waydroid Android in a VZ Linux microVM |
+| Google Play | ✅ yes | ❌ no (GApps-free) |
+| Host RAM / instance | ~2–4 GB | **~0.3–0.5 GB** |
+| GPU | host-accelerated | software |
+| Boot | ~30 s | ~25–30 s |
+| First use | ready | one-time base provisioning (~20–40 min) |
+
+The lightweight engine boots real Android 13 (LineageOS) on a self-built,
+binder-enabled kernel under macOS Virtualization.framework, and connects
+over adb-over-TCP — so a microVM instance is an ordinary adb device and
+**every feature below works with it unchanged**. It's the density path:
+many lightweight instances fit where one standard emulator would. Create
+one from **Instances → New lightweight** (the first one provisions a shared
+base image; each instance after is an instant copy-on-write clone).
+
 ## Features
 
-- **Devices** — create arm64 Google Play devices (Android 13+/API 33+),
-  choose RAM / CPU / resolution / DPI, start/stop with live status,
-  multi-instance with host-RAM guardrails, clone, delete.
+- **Devices** — create arm64 Google Play devices (Android 13+/API 33+) or
+  lightweight microVM devices, choose RAM / CPU / resolution / DPI,
+  start/stop with live status, multi-instance with host-RAM guardrails,
+  clone, delete.
 - **Google Play** — the Play Store ships in the system image; sign in
   manually inside the emulator window like on a real phone.
 - **Apps** — drag & drop APK install with readable failure reasons,
@@ -97,8 +119,10 @@ Uninstall = delete the .app and the data folder. Nothing else is touched.
 
 ## Known limitations
 
-- The Android screen opens in the emulator's own window (embedded view is
-  the v2 plan — `docs/research/embedded-display-macos.md`).
+Full list (per engine): **`docs/known-limitations.md`**. Highlights:
+
+- Lightweight (microVM) instances have **no Google Play** and software GPU;
+  the first one provisions a shared base (~20–40 min).
 - Key-mapping latency 100–300 ms (ADB input path).
 - Recording: no audio, 3-minute cap.
 - Apps enforcing Play Integrity may refuse any emulator; WAndroid does not

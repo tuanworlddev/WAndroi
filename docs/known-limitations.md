@@ -1,0 +1,44 @@
+# Known limitations
+
+## Lightweight (microVM / Waydroid) engine
+
+The lightweight engine boots real Android 13 (LineageOS, API 33) in a
+macOS Virtualization.framework Linux microVM. It trades features for
+density (~0.3–0.5 GB host RAM per instance vs ~2–4 GB for the standard
+emulator). Current limitations:
+
+- **No Google Play / GApps.** The image is deliberately GApps-free
+  (VANILLA). Do not attempt to bundle Play Services — it's a licensing and
+  integrity concern. Apps that hard-require Play Services (Play Integrity,
+  FCM, Maps SDK) may not work.
+- **Software GPU only.** Rendering goes through a headless compositor with
+  a software GL path; there is no host GPU passthrough. Heavy 3D / games
+  will be slow. Fine for most apps, automation, and testing.
+- **First use provisions a shared base (~20–40 min).** debootstrap +
+  Waydroid + the ~1 GB Android image download run once in a builder VM.
+  Every instance after is an instant APFS copy-on-write clone. Requires a
+  network connection and ~4 GB free disk for the base.
+- **The binder kernel must be built.** The engine needs
+  `resources/vz/guest-kernel-android` (an ARM64 6.12.x kernel with
+  binder/binderfs/ext4/overlay/bridge/netfilter built in). Build it with
+  `resources/vz/build-kernel-android.sh`. If it's absent, the lightweight
+  option is disabled in the UI.
+- **adb bridge robustness.** The host reaches Android via a `socat` TCP
+  proxy in the VM (VM `:5555` → the Waydroid LXC netns). A hung shell
+  command can wedge the single proxy; reconnect with `adb disconnect` +
+  `adb connect`. (A more robust bridge is a future improvement.)
+- **No audio.** A placeholder PulseAudio socket satisfies the container;
+  audio is not wired through.
+
+## Standard (QEMU emulator) engine
+
+- macOS on Apple Silicon only (Intel is not supported).
+- ADB-routed input has 100–300 ms latency — fine for casual games and
+  automation, not competitive play.
+- Screen recording uses the ADB path: no audio, max ~3 min.
+- Google Play sign-in is manual (inside the emulator), like a real phone.
+
+## Both
+
+- The app targets arm64 Google Play / arm64 Waydroid images; x86 images are
+  not a goal on Apple Silicon.
