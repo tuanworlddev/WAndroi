@@ -1,5 +1,6 @@
 pub mod adb;
 pub mod avd;
+pub mod clipboard_sync;
 pub mod config;
 pub mod db;
 pub mod downloader;
@@ -8,5 +9,8 @@ pub mod error;
 pub mod exec;
 pub mod images;
 pub mod logging;
+pub mod notifications;
 pub mod paths;
+pub mod scrcpy_control;
+pub mod scrcpy_video;
 pub mod sdk_internal;

@@ -89,6 +89,25 @@ pub fn bundled_sdk_dir() -> Option<PathBuf> {
     dev.is_dir().then_some(dev)
 }
 
+/// Bundled scrcpy server (committed to the repo, shipped in Resources).
+pub fn scrcpy_server_path() -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(macos_dir) = exe.parent() {
+            for rel in [
+                "../Resources/resources/scrcpy/scrcpy-server",
+                "../Resources/scrcpy/scrcpy-server",
+            ] {
+                let p = macos_dir.join(rel);
+                if p.is_file() {
+                    return std::fs::canonicalize(&p).ok();
+                }
+            }
+        }
+    }
+    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/scrcpy/scrcpy-server");
+    dev.is_file().then_some(dev)
+}
+
 /// One-time migration from the pre-0.2 layout (`~/.wandroid/`).
 pub fn migrate_legacy_data() {
     let new_root = data_dir();
