@@ -1,86 +1,81 @@
-# WAndroid — Final Report (v0.2.0, self-contained edition)
+# WAndroid — Final Report (v0.3.0: V1.1 Embedded Display + V1.3 Device Experience)
 
-**Product:** WAndroid — self-contained Android emulator manager. Users install
-a DMG and run Android; no Android SDK, no Java, no external dependencies.
+**Product:** WAndroid — self-contained Android emulator manager with embedded
+low-latency display. Users install a DMG; no SDK, no Java, nothing else.
 **Platform:** macOS Apple Silicon (ARM64)
-**Stack:** Tauri 2 · Rust · React 19 + TypeScript + Tailwind 4 · SQLite · TOML · JSON-lines logs
+**Stack:** Tauri 2 · Rust · React 19 + TypeScript + Tailwind 4 · SQLite · scrcpy v4.0 protocol · WebCodecs
 **Built & verified on:** Apple M5, 24 GB RAM, macOS 26.5.1
 
-## Objective status
+## Deliverables status
 
-- [x] **Self-contained DMG** → `src-tauri/target/release/bundle/dmg/WAndroid_0.2.0_aarch64.dmg` (2.47 GB; ships emulator 37.1.6 + platform-tools 37.0.0 + Android 17 Google Play arm64 image)
-- [x] **No external SDK detection** — `android_sdk.rs` replaced by `sdk_internal.rs`; the app only ever uses its private runtime
-- [x] **Internal Setup on first run** — bundled components auto-install into `~/Library/Application Support/WAndroid/` with zero clicks (verified: 39 s for the 9.4 GB payload); missing components download from `dl.google.com` after in-app license acceptance
-- [x] **All paths internal** — emulator/adb resolved from the app data dir; bundle payload located inside `WAndroid.app/Contents/Resources/`; spawns pinned via `ANDROID_HOME`/`ANDROID_SDK_ROOT`/`ANDROID_AVD_HOME`
-- [x] **API 33+ arm64 Google Play images** — live catalog parsed from Google's `sys-img2-3.xml` with an offline static fallback; checksum-verified downloads
-- [x] **"SDK not found" is impossible** — and so is the `target=android-0` HVF boot bug: AVDs are generated in pure Rust with correct metadata by construction (avdmanager, sdkmanager and the JVM are gone)
-- [x] Google Play manual login, APK install, app management, file transfer, screenshots, limited recording, key macros, multi-instance with resource alerts, dark mode — all carried over from v0.1 on the internal runtime
-- [x] **First-run experience** — full-screen "Setting up WAndroid" progress screen during the automatic install, then straight to a Dashboard that already contains a ready-to-start sample device "My Device" (4 GB RAM · 4 cores · 1080×1920, created exactly once)
+| # | Deliverable | Status |
+|---|---|---|
+| 1 | `docs/research/scrcpy-integration.md` | ✅ protocol extracted from pinned v4.0 sources |
+| 2 | `core/scrcpy_video.rs` | ✅ session mgmt, tunnel handshake, v4.0 demux, stats, registry |
+| 3 | `core/scrcpy_control.rs` | ✅ binary encoders + device messages, 6 layout unit tests |
+| 4 | `core/notifications.rs` | ✅ dumpsys poller + parser (unit-tested) + osascript notifier |
+| 5 | Command delegations | ✅ `commands/stream.rs`, `commands/device_extras.rs` (11 new commands, adb fallback everywhere) |
+| 6 | `EmbeddedDisplay.tsx` | ✅ WebCodecs hardware decode → canvas, pointer/keyboard capture, toolbar, fullscreen |
+| 7 | Instance page integration | ✅ Display page + sidebar entry + per-instance 📺 button; "detach" = native window keeps running |
+| 8 | Clipboard sync (bidirectional) | ✅ pbpaste monitor → SetClipboard; device CLIPBOARD msg → pbcopy; settings toggle |
+| 9 | GPS spoofing UI | ✅ Sensors panel per running instance (`adb emu geo fix`) |
+| 10 | Settings/logs/smoke tests | ✅ toggles + intervals; `smoke_stream` live harness; original smoke extended |
+| 11 | Limitations + research docs | ✅ items 16–22 added; `virtual-camera-macos.md` (webcam passthrough → V1.4) |
 
-## Verification performed
+## Live verification (all against a real booted emulator)
 
-| Check | Result |
-|---|---|
-| `cargo test --lib` | 24 passed / 0 failed |
-| `cargo clippy --all-targets` | 0 warnings |
-| `tsc` / `eslint` / `prettier` / `vite build` | clean |
-| `cargo run --example smoke` (self-contained) | **20/20 PASS** (incl. sample-device create/idempotency) |
-| `npm run tauri build` (9.4 GB payload) | exit 0 → 2.47 GB DMG |
-| Packaged .app first-run (clean data dir) | auto-setup in ~39 s, adb live |
+`cargo run --example smoke_stream` — **10/10 PASS**:
 
-Smoke test flow (all PASS): fresh data dir → status reports bundle →
-internal setup 6 s → pure-Rust AVD (`target=android-37.1`, PlayStore=yes)
-→ boot 29 s → ABI arm64 / API 37 → Play Store opens → push/pull roundtrip
-→ screenshot → 258 packages → graceful stop → clone → cleanup.
+- Video: session meta (1024×1820), valid Annex B SPS/PPS config (NAL 7),
+  sustained frame flow (~10 fps static screen — scrcpy sends frames only on
+  change; 1.4 Mb/s), keyframes present.
+- **Input proof**: KEYCODE_HOME sent over the scrcpy control socket moved
+  device focus from `com.android.settings` to `NexusLauncherActivity`
+  (verified via `dumpsys activity`). Touch messages accepted at the
+  session-negotiated size.
+- **Clipboard proof**: `SetClipboard` over the control socket changed the
+  device clipboard and the server echoed the change back as a device
+  message (the same mechanism that powers device→Mac sync).
+- Clean teardown (socket close, adb forward removed, emulator stopped).
 
-Packaged-app test: launched `WAndroid.app` with `WANDROID_DATA_DIR` pointed
-at an empty folder — the frontend auto-triggered setup, logs show
-`copying bundled emulator` / `copying bundled image android-37.1`, and the
-internal adb answered within 39 s. The DMG mounts and the .app carries the
-full runtime in Resources.
+Regression: `cargo run --example smoke` — **20/20 PASS** (one flaky
+push-pull occurrence on the first run passed on rerun; unrelated to V1.1).
 
-## Architecture highlights
+Static checks: 33 Rust unit tests · 0 clippy warnings · tsc/eslint/prettier
+clean · vite build OK.
 
-- **`core/paths.rs`** — single source of truth for the data layout
-  (`~/Library/Application Support/WAndroid/{sdk,avd,logs,wandroid.db,config.toml}`),
-  bundle resolution inside the .app, `WANDROID_DATA_DIR`/`WANDROID_BUNDLE_SDK`
-  overrides for tests, automatic migration from the old `~/.wandroid`.
-- **`core/sdk_internal.rs`** — component status + first-run setup engine
-  (bundle copy via `ditto --noqtn`, else download via system curl with
-  progress + checksum verify). No new Rust dependencies.
-- **`core/avd.rs`** — AVD create/list/clone/delete in pure Rust. The
-  config.ini template mirrors a validated real AVD; the root .ini always
-  carries the correct `target=`, so the Apple-Silicon HVF bug documented in
-  v0.1 research cannot occur.
-- **`core/images.rs`** — arm64 Google Play catalog (API 33+): live
-  repository-XML parse, offline fallback, installed detection, and
-  discovery of bundled images not in the catalog.
-- **Two build flavors** — `scripts/prepare-bundle-sdk.sh` + `tauri build`
-  → fully offline 2.47 GB DMG; skip the script → ~5 MB slim DMG that
-  downloads on first run behind license acceptance (the compliant default
-  for public distribution; see licensing note below).
+## Architecture decisions
 
-## Licensing note (important before public distribution)
+- **Decode in the webview, not in Rust.** WebCodecs in WKWebView is
+  VideoToolbox-backed hardware decode; only the compressed H.264 stream
+  (~1 MB/s) crosses IPC as binary Tauri Channel packets, instead of 475 MB/s
+  of RGBA that a Rust-side decoder would need to ship. Zero unsafe code.
+- **adb-forward race fixed by handshake validation**: a TCP connect to the
+  forwarded port succeeds before the server listens (adb closes it later),
+  so connections only count once scrcpy's dummy byte arrives.
+- **Input fallback chain**: every input command prefers the scrcpy control
+  socket and silently falls back to `adb shell input` when no stream is
+  active — key-mapping profiles work in both worlds with zero UI changes.
 
-The bundled DMG redistributes Google's emulator and a Google Play system
-image. That is fine for personal/internal builds, but public distribution
-is governed by the Android SDK Terms and Google Play licensing — review
-them first. The slim build sidesteps this entirely: each user downloads
-Google's components from Google and accepts the terms in-app.
+## Known limitations (docs/research/known-limitations.md #16–22)
 
-## Manual QA remaining (docs/QA_CHECKLIST.md)
+WebCodecs needs macOS 13.3+ · frames sent only on screen change ·
+notifications are poll-based (helper-APK push design documented for later) ·
+camera button opens the virtual scene (Mac-webcam passthrough planned V1.4
+via the emulator's native `hw.camera=webcam0` — see research doc) ·
+GPS is emulator-only, no GPX yet · clipboard sync is text-only.
 
-1. DMG install on a truly clean Mac (or fresh user account), Wi-Fi off →
-   auto-setup → create device → boot.
-2. Slim-build path: license checkbox → 2 GB download with progress.
-3. Google Play sign-in with a real account.
-4. Drag-drop APK feel, key-mapping latency feel, dark-mode visuals.
+## Human QA remaining (docs/QA_CHECKLIST.md, new sections)
+
+The one piece automation cannot see is pixels-on-screen: open Display for a
+running device and confirm live video + click/typing feel (the protocol,
+decode inputs, and input path are all machine-verified). Then the V1.3
+checklist: clipboard both ways, a test notification, GPS in Google Maps.
 
 ## Recommended next steps
 
-1. Code-sign + notarize (required for painless distribution of either flavor).
-2. Delta runtime updater (pull newer stable emulator from Google's repo).
-3. Embedded display via scrcpy protocol (plan: docs/research/embedded-display-macos.md).
-4. Trim the bundled image (omit ps16k variant in favor of the smaller plain
-   API 34 image ≈ 1.5 GB compressed) if DMG size matters more than latest OS.
-5. Windows/Linux ports of `paths.rs`/`downloader.rs` (the rest is portable).
+1. Mac-webcam camera passthrough (V1.4 plan in virtual-camera-macos.md).
+2. Helper APK for push notifications + notification actions.
+3. Audio streaming (scrcpy supports Opus; sockets already in place).
+4. GPX route playback for GPS simulation.
+5. Multi-touch gestures (pinch/zoom) on the embedded display.

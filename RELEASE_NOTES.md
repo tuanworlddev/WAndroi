@@ -1,5 +1,38 @@
 # WAndroid Release Notes
 
+## 0.3.0 — Embedded display & device experience (V1.1 + V1.3)
+
+### Embedded display (V1.1)
+- **The Android screen now streams directly inside WAndroid** — new
+  "Display" page + a 📺 button on every running instance. Powered by the
+  scrcpy v4.0 protocol (server pushed over ADB, H.264 over an ADB tunnel),
+  decoded hardware-accelerated via WebCodecs/VideoToolbox in the webview.
+- **Near-native input**: clicks, drags and typing on the embedded display go
+  through the scrcpy control socket (~5–15 ms) instead of `adb shell input`
+  (100–300 ms). Verified live: HOME sent over the control socket navigates
+  the device (observed via window focus).
+- Key-mapping profiles automatically use the low-latency path while a
+  stream is active, with adb fallback otherwise.
+- Device toolbar (Back / Home / Recents / Notifications), fullscreen mode,
+  live resolution + fps overlay.
+
+### Device experience (V1.3)
+- **Clipboard sync** (bidirectional, on by default): Mac ⇄ Android while a
+  stream runs. Verified live: SetClipboard roundtrip echoed by the device.
+- **Notification mirroring** (opt-in): Android notifications forwarded to
+  the macOS Notification Center via dumpsys polling (2–60 s interval).
+- **GPS spoofing**: set latitude/longitude per instance (adb emu geo fix).
+- **Camera MVP**: one-click opens the emulator's virtual-scene camera; Mac
+  webcam passthrough is designed for V1.4
+  (docs/research/virtual-camera-macos.md).
+
+### Under the hood
+- scrcpy-server v4.0 bundled (Apache-2.0); protocol implemented from the
+  pinned v4.0 sources with 6 binary-layout unit tests + a 10-check live
+  smoke harness (`cargo run --example smoke_stream`).
+- All existing features regression-tested (20-check self-contained smoke).
+
+
 ## 0.2.0 — Self-contained edition
 
 **WAndroid no longer needs anything installed on the Mac.** No Android
