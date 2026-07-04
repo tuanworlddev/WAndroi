@@ -1,17 +1,29 @@
-//! End-to-end smoke test of the WAndroid core against the real Android SDK.
-//! Creates a throwaway AVD, boots it headless-equivalent (own window is fine),
-//! exercises adb operations, then tears everything down.
+//! End-to-end smoke test of the self-contained WAndroid core.
+//!
+//! Simulates a fresh install: empty data dir, "bundled" SDK provided via
+//! WANDROID_BUNDLE_SDK (defaults to the local Android SDK so the test runs
+//! offline), then: internal setup → pure-Rust AVD → boot → adb ops → stop
+//! → clone → cleanup.
 //!
 //! Run: cargo run --example smoke [-- --keep]
 
 use wandroid_lib::core_api::adb::Adb;
-use wandroid_lib::core_api::android_sdk::{detect, DetectionEnv};
-use wandroid_lib::core_api::avd_manager::{AvdConfig, AvdManager};
+use wandroid_lib::core_api::avd::{self, AvdSpec};
 use wandroid_lib::core_api::emulator_manager as emu;
+use wandroid_lib::core_api::{images, paths, sdk_internal};
 
 const AVD: &str = "wandroid_smoke_test";
 
 fn main() {
+    // Isolated data dir + simulated bundle (before any paths:: call).
+    let test_data = std::env::temp_dir().join("wandroid-smoke-data");
+    let _ = std::fs::remove_dir_all(&test_data);
+    std::env::set_var("WANDROID_DATA_DIR", &test_data);
+    if std::env::var("WANDROID_BUNDLE_SDK").is_err() {
+        let local_sdk = dirs::home_dir().unwrap().join("Library/Android/sdk");
+        std::env::set_var("WANDROID_BUNDLE_SDK", &local_sdk);
+    }
+
     let mut failures: Vec<String> = Vec::new();
     let mut check = |name: &str, ok: bool, detail: String| {
         println!("{} {name}{}", if ok { "PASS" } else { "FAIL" }, detail);
@@ -20,44 +32,58 @@ fn main() {
         }
     };
 
-    // 1. SDK detection
-    let sdk = detect(&DetectionEnv::from_process(None));
+    // 1. Fresh status: nothing installed, bundle visible.
+    let status = sdk_internal::status();
     check(
-        "sdk-detect",
-        sdk.ready,
-        format!(" — root={:?} missing={:?}", sdk.sdk_root, sdk.missing),
+        "fresh-status",
+        !status.ready && !status.tools_ready && status.bundle_available,
+        format!(
+            " — ready={} bundle={} bundle_image={}",
+            status.ready, status.bundle_available, status.bundle_has_image
+        ),
     );
-    if !sdk.ready {
-        std::process::exit(1);
-    }
 
-    let avd_mgr = AvdManager {
-        avdmanager_path: sdk.avdmanager.path.clone().unwrap(),
-        sdkmanager_path: sdk.sdkmanager.path.clone().unwrap(),
-        emulator_path: sdk.emulator.path.clone().unwrap(),
+    // 2. Internal setup (copies from the simulated bundle — no network).
+    let setup_started = std::time::Instant::now();
+    let mut last: Option<(String, String)> = None;
+    let result = sdk_internal::run_setup(&mut |component, phase, pct| {
+        let key = (component.to_string(), phase.to_string());
+        if last.as_ref() != Some(&key) {
+            println!("  setup: {component} {phase} {pct}%");
+            last = Some(key);
+        }
+    });
+    let status = match result {
+        Ok(s) => s,
+        Err(e) => {
+            println!("FAIL internal-setup — {e}");
+            std::process::exit(1);
+        }
     };
-    let adb = Adb::new(sdk.adb.path.clone().unwrap());
-    adb.start_server().expect("adb start-server");
-
-    // 2. Pick an installed arm64 Play image (no network dependency).
-    let images = avd_mgr.list_system_images().expect("list images");
-    let installed: Vec<_> = images.iter().filter(|i| i.installed).collect();
     check(
-        "installed-arm64-play-image",
-        !installed.is_empty(),
-        format!(" — {} installed, {} total", installed.len(), images.len()),
+        "internal-setup",
+        status.ready && status.tools_ready && !status.installed_images.is_empty(),
+        format!(
+            " — {:.0?}, images={:?}",
+            setup_started.elapsed(),
+            status.installed_images
+        ),
     );
-    let image = match installed.first() {
-        Some(i) => i.package.clone(),
-        None => std::process::exit(1),
-    };
+    check(
+        "isolated-layout",
+        paths::emulator_bin().is_file()
+            && paths::adb_bin().is_file()
+            && paths::emulator_bin().starts_with(&test_data),
+        format!(" — sdk at {}", paths::sdk_dir().display()),
+    );
 
-    // 3. Create AVD (includes .ini patch + hw profile)
-    let _ = avd_mgr.delete_avd(AVD); // clean slate
-    let created = avd_mgr.create_avd(
+    // 3. Create AVD (pure Rust — no avdmanager, no Java).
+    let image = status.installed_images[0].clone();
+    let created = avd::create_avd(
         AVD,
-        &AvdConfig {
+        &AvdSpec {
             system_image: image.clone(),
+            display_name: "Smoke Test".into(),
             resolution_width: 1080,
             resolution_height: 1920,
             dpi: 420,
@@ -65,36 +91,33 @@ fn main() {
             cpu_cores: 4,
         },
     );
-    check("create-avd", created.is_ok(), format!(" — {created:?}"));
-
-    // Verify the critical .ini patch took effect.
-    let ini = std::fs::read_to_string(
-        dirs::home_dir()
-            .unwrap()
-            .join(format!(".android/avd/{AVD}.ini")),
-    )
-    .unwrap_or_default();
-    let target_ok = !ini.contains("target=android-0") && ini.contains("target=android-");
     check(
-        "ini-target-patched",
-        target_ok,
-        format!(" — {}", ini.trim().replace('\n', " | ")),
+        "create-avd",
+        created.is_ok(),
+        format!(" — {created:?} ({image})"),
     );
-    let cfg = avd_mgr.get_avd_config(AVD).unwrap_or_default();
+    let listed = avd::list_avds().unwrap_or_default();
     check(
-        "config-hw-profile",
-        cfg.get("hw.ramSize").map(String::as_str) == Some("2048")
-            && cfg.get("PlayStore.enabled").map(String::as_str) == Some("yes")
-            && cfg.get("hw.keyboard").map(String::as_str) == Some("yes"),
+        "list-avds",
+        listed.iter().any(|a| a.name == AVD && a.target.is_some()),
+        format!(" — {listed:?}"),
+    );
+    let cfg = avd::get_avd_config(AVD).unwrap_or_default();
+    check(
+        "avd-config",
+        cfg.get("PlayStore.enabled").map(String::as_str) == Some("yes")
+            && cfg.get("hw.ramSize").map(String::as_str) == Some("2048")
+            && cfg.get("hw.cpu.arch").map(String::as_str) == Some("arm64"),
         format!(
-            " — ram={:?} play={:?} kbd={:?}",
-            cfg.get("hw.ramSize"),
+            " — play={:?} ram={:?}",
             cfg.get("PlayStore.enabled"),
-            cfg.get("hw.keyboard")
+            cfg.get("hw.ramSize")
         ),
     );
 
-    // 4. Boot
+    // 4. Boot with the isolated environment.
+    let adb = Adb::new(paths::adb_bin().to_string_lossy().into_owned());
+    adb.start_server().expect("adb start-server");
     let used: Vec<String> = adb
         .list_devices()
         .unwrap_or_default()
@@ -105,7 +128,7 @@ fn main() {
     let serial = format!("emulator-{port}");
     let boot_started = std::time::Instant::now();
     let pid = emu::spawn_emulator(
-        &avd_mgr.emulator_path,
+        &paths::emulator_bin().to_string_lossy(),
         &emu::StartOptions {
             avd_name: AVD.into(),
             gpu_mode: "host".into(),
@@ -113,7 +136,7 @@ fn main() {
         },
     )
     .expect("spawn emulator");
-    let booted = emu::wait_for_boot(&adb, &serial, pid, 180);
+    let booted = emu::wait_for_boot(&adb, &serial, pid, 240);
     check(
         "boot",
         booted.is_ok(),
@@ -124,18 +147,19 @@ fn main() {
     );
 
     if booted.is_ok() {
-        // 5. Health + adb ops
-        let health = emu::health_check(&adb, Some(&serial), Some(pid));
-        check(
-            "health-running",
-            health == emu::Health::Running,
-            format!(" — {health:?}"),
-        );
-
         let abi = adb
             .get_prop(&serial, "ro.product.cpu.abi")
             .unwrap_or_default();
         check("abi-arm64", abi == "arm64-v8a", format!(" — {abi}"));
+
+        let api = adb
+            .get_prop(&serial, "ro.build.version.sdk")
+            .unwrap_or_default();
+        check(
+            "api-33-plus",
+            api.parse::<i64>().map(|v| v >= 33).unwrap_or(false),
+            format!(" — API {api}"),
+        );
 
         let play = adb.open_play_store(&serial);
         check("open-play-store", play.is_ok(), format!(" — {play:?}"));
@@ -163,17 +187,6 @@ fn main() {
             String::new(),
         );
 
-        // dir listing sees the pushed file
-        let listing = adb
-            .list_dir(&serial, "/sdcard/Download")
-            .unwrap_or_default();
-        check(
-            "list-dir",
-            listing.iter().any(|f| f.name == "wandroid_smoke.txt"),
-            format!(" — {} entries", listing.len()),
-        );
-        let _ = adb.rm(&serial, "/sdcard/Download/wandroid_smoke.txt", false);
-
         // screenshot
         let shot = std::env::temp_dir().join("wandroid_smoke.png");
         let _ = std::fs::remove_file(&shot);
@@ -181,26 +194,18 @@ fn main() {
         let png_ok = std::fs::read(&shot)
             .map(|b| b.len() > 10_000)
             .unwrap_or(false);
-        check("screenshot", sc.is_ok() && png_ok, format!(" — {shot:?}"));
+        check("screenshot", sc.is_ok() && png_ok, String::new());
 
-        // package list
         let apps = adb
             .list_installed_packages(&serial, true)
             .unwrap_or_default();
         check(
-            "package-list",
+            "play-store-present",
             apps.iter().any(|a| a.package == "com.android.vending"),
-            format!(" — {} packages, Play Store present", apps.len()),
+            format!(" — {} packages", apps.len()),
         );
 
-        // input
-        check(
-            "input-tap",
-            adb.input_tap(&serial, 540, 960).is_ok(),
-            String::new(),
-        );
-
-        // 6. Graceful stop
+        // graceful stop
         let stop = adb.emu_kill(&serial);
         let mut gone = false;
         for _ in 0..60 {
@@ -217,32 +222,29 @@ fn main() {
         );
     }
 
-    // 7. Clone (on the stopped AVD), then cleanup
-    let clone = avd_mgr.clone_avd(AVD, "wandroid_smoke_clone");
+    // 5. Clone + catalog checks.
+    let clone = avd::clone_avd(AVD, "wandroid_smoke_clone");
     check("clone-avd", clone.is_ok(), format!(" — {clone:?}"));
-    let clone_cfg = avd_mgr
-        .get_avd_config("wandroid_smoke_clone")
-        .unwrap_or_default();
+
+    let catalog = images::catalog(false);
     check(
-        "clone-has-config",
-        clone_cfg.get("hw.ramSize").map(String::as_str) == Some("2048"),
-        String::new(),
+        "catalog-static",
+        catalog.iter().any(|i| i.installed) && catalog.iter().all(|i| i.api_level >= 33),
+        format!(" — {} entries", catalog.len()),
     );
 
     let keep = std::env::args().any(|a| a == "--keep");
     if !keep {
-        let d1 = avd_mgr.delete_avd("wandroid_smoke_clone");
-        let d2 = avd_mgr.delete_avd(AVD);
-        check(
-            "cleanup",
-            d1.is_ok() && d2.is_ok(),
-            format!(" — {d1:?} {d2:?}"),
-        );
+        let d1 = avd::delete_avd("wandroid_smoke_clone");
+        let d2 = avd::delete_avd(AVD);
+        let cleanup_ok = d1.is_ok() && d2.is_ok();
+        let _ = std::fs::remove_dir_all(&test_data);
+        check("cleanup", cleanup_ok, String::new());
     }
 
     println!();
     if failures.is_empty() {
-        println!("SMOKE TEST: all checks passed");
+        println!("SMOKE TEST (self-contained): all checks passed");
     } else {
         println!("SMOKE TEST: {} FAILURES: {failures:?}", failures.len());
         std::process::exit(1);

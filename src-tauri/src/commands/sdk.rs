@@ -1,57 +1,49 @@
+use serde::Serialize;
 use std::sync::Mutex;
-use tauri::State;
+use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::core::android_sdk::{detect, DetectionEnv, SdkStatus};
+use crate::core::adb::Adb;
 use crate::core::config::{self, Config};
 use crate::core::db::Db;
 use crate::core::error::{Error, Result};
+use crate::core::paths;
+use crate::core::sdk_internal::{self, InternalSdkStatus};
 
 /// App-wide shared state managed by Tauri.
 pub struct AppState {
     pub config: Mutex<Config>,
-    pub sdk: Mutex<Option<SdkStatus>>,
     pub db: Db,
+    pub setup_running: Mutex<bool>,
 }
 
 impl AppState {
     pub fn new() -> Self {
         Self {
             config: Mutex::new(config::load()),
-            sdk: Mutex::new(None),
-            db: Db::open_default().expect("failed to open ~/.wandroid/wandroid.db"),
+            db: Db::open_default().expect("failed to open the WAndroid database"),
+            setup_running: Mutex::new(false),
         }
     }
 
-    /// Current SDK status, detecting on first use.
-    pub fn sdk_status(&self) -> SdkStatus {
-        {
-            let cached = self.sdk.lock().unwrap();
-            if let Some(s) = cached.as_ref() {
-                return s.clone();
-            }
+    /// ADB client bound to the internal SDK.
+    pub fn adb(&self) -> Result<Adb> {
+        let bin = paths::adb_bin();
+        if !bin.is_file() {
+            return Err(Error::Other(
+                "WAndroid is still setting up its Android tools — one moment".into(),
+            ));
         }
-        self.redetect()
+        Ok(Adb::new(bin.to_string_lossy().into_owned()))
     }
 
-    pub fn redetect(&self) -> SdkStatus {
-        let sdk_path = self.config.lock().unwrap().sdk_path.clone();
-        let status = detect(&DetectionEnv::from_process(sdk_path));
-        *self.sdk.lock().unwrap() = Some(status.clone());
-        status
-    }
-
-    /// ADB client bound to the detected SDK.
-    pub fn adb(&self) -> Result<crate::core::adb::Adb> {
-        Ok(crate::core::adb::Adb::new(self.tool("adb")?))
-    }
-
-    /// AVD manager bound to the detected SDK.
-    pub fn avd_manager(&self) -> Result<crate::core::avd_manager::AvdManager> {
-        Ok(crate::core::avd_manager::AvdManager {
-            avdmanager_path: self.tool("avdmanager")?,
-            sdkmanager_path: self.tool("sdkmanager")?,
-            emulator_path: self.tool("emulator")?,
-        })
+    pub fn emulator_bin(&self) -> Result<String> {
+        let bin = paths::emulator_bin();
+        if !bin.is_file() {
+            return Err(Error::Other(
+                "the emulator is not installed yet — run setup from the Dashboard".into(),
+            ));
+        }
+        Ok(bin.to_string_lossy().into_owned())
     }
 
     /// Serial of a running instance, or a friendly error.
@@ -62,48 +54,100 @@ impl AppState {
         })
     }
 
-    /// Absolute path of a required SDK binary, or a friendly error.
-    pub fn tool(&self, name: &str) -> Result<String> {
-        let status = self.sdk_status();
-        let bin = match name {
-            "adb" => &status.adb,
-            "emulator" => &status.emulator,
-            "avdmanager" => &status.avdmanager,
-            "sdkmanager" => &status.sdkmanager,
-            _ => return Err(Error::Other(format!("unknown tool {name}"))),
-        };
-        bin.path.clone().ok_or_else(|| match status.sdk_root {
-            None => Error::SdkNotFound,
-            Some(_) => Error::ToolMissing {
-                tool: name.into(),
-                hint: match name {
-                    "avdmanager" | "sdkmanager" => {
-                        "Install the Android command-line tools (Settings → Android SDK)."
-                            .to_string()
-                    }
-                    _ => "Reinstall the component with Android Studio's SDK Manager.".to_string(),
-                },
-            },
+    pub fn licenses_accepted(&self) -> bool {
+        self.config.lock().unwrap().licenses_accepted
+    }
+}
+
+#[derive(Clone, Serialize)]
+pub struct SetupProgress {
+    pub component: String,
+    pub phase: String, // "copying" | "downloading" | "unzipping" | "done" | "error"
+    pub percent: u8,
+}
+
+fn emit_setup(app: &AppHandle, component: &str, phase: &str, percent: u8) {
+    let _ = app.emit(
+        "setup-progress",
+        SetupProgress {
+            component: component.into(),
+            phase: phase.into(),
+            percent,
+        },
+    );
+}
+
+#[tauri::command]
+pub fn get_sdk_status() -> InternalSdkStatus {
+    sdk_internal::status()
+}
+
+/// Record license acceptance (required before any download from Google).
+#[tauri::command]
+pub fn accept_licenses(state: State<'_, AppState>) -> Result<()> {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.licenses_accepted = true;
+    config::save(&cfg)
+}
+
+/// First-run setup: install emulator/platform-tools/system image from the
+/// app bundle (instant) or Google's repository (needs license acceptance).
+#[tauri::command]
+pub async fn run_internal_setup(app: AppHandle) -> Result<InternalSdkStatus> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        {
+            let mut running = state.setup_running.lock().unwrap();
+            if *running {
+                return Err(Error::Other("setup is already running".into()));
+            }
+            *running = true;
+        }
+
+        // Downloads require accepted licenses; a complete bundle needs none.
+        let status = sdk_internal::status();
+        let bundle_covers_everything = status.bundle_available && status.bundle_has_image;
+        if !status.ready && !bundle_covers_everything && !state.licenses_accepted() {
+            *state.setup_running.lock().unwrap() = false;
+            return Err(Error::Other(
+                "please accept the Android SDK license terms first".into(),
+            ));
+        }
+
+        let app2 = app.clone();
+        let result = sdk_internal::run_setup(&mut |component, phase, pct| {
+            emit_setup(&app2, component, phase, pct);
+        });
+
+        *state.setup_running.lock().unwrap() = false;
+        match &result {
+            Ok(_) => emit_setup(&app, "all", "done", 100),
+            Err(e) => {
+                log::warn!(target: "setup", "setup failed: {e}");
+                emit_setup(&app, "all", "error", 0);
+            }
+        }
+        result
+    })
+    .await
+    .map_err(|e| Error::Other(e.to_string()))?
+}
+
+/// Download an additional system image (from the Create Device picker).
+#[tauri::command]
+pub async fn download_system_image(app: AppHandle, package: String) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        if !state.licenses_accepted() {
+            return Err(Error::Other(
+                "please accept the Android SDK license terms first".into(),
+            ));
+        }
+        let app2 = app.clone();
+        sdk_internal::download_image(&package, &mut |component, phase, pct| {
+            emit_setup(&app2, component, phase, pct);
         })
-    }
-}
-
-#[tauri::command]
-pub fn get_android_sdk_status(state: State<'_, AppState>) -> SdkStatus {
-    state.sdk_status()
-}
-
-#[tauri::command]
-pub fn refresh_android_sdk_status(state: State<'_, AppState>) -> SdkStatus {
-    state.redetect()
-}
-
-#[tauri::command]
-pub fn set_android_sdk_path(state: State<'_, AppState>, path: Option<String>) -> Result<SdkStatus> {
-    {
-        let mut cfg = state.config.lock().unwrap();
-        cfg.sdk_path = path.filter(|p| !p.trim().is_empty());
-        config::save(&cfg)?;
-    }
-    Ok(state.redetect())
+    })
+    .await
+    .map_err(|e| Error::Other(e.to_string()))?
 }

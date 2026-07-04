@@ -3,8 +3,6 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::sync::Mutex;
 
-use super::config::wandroid_dir;
-
 /// JSON-lines logger writing to ~/.wandroid/logs/wandroid.log.
 pub struct JsonFileLogger {
     file: Mutex<Option<File>>,
@@ -58,7 +56,7 @@ impl Log for JsonFileLogger {
 }
 
 pub fn log_file_path() -> std::path::PathBuf {
-    wandroid_dir().join("logs/wandroid.log")
+    super::paths::logs_dir().join("wandroid.log")
 }
 
 /// Install the global logger. Errors are non-fatal (app works without logs).

@@ -9,15 +9,17 @@ use commands::sdk::AppState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    core::paths::migrate_legacy_data();
     core::logging::init();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![
-            commands::sdk::get_android_sdk_status,
-            commands::sdk::refresh_android_sdk_status,
-            commands::sdk::set_android_sdk_path,
+            commands::sdk::get_sdk_status,
+            commands::sdk::accept_licenses,
+            commands::sdk::run_internal_setup,
+            commands::sdk::download_system_image,
             commands::instances::list_instances,
             commands::instances::create_instance_record,
             commands::instances::update_instance,

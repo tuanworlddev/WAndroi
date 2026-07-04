@@ -1,9 +1,12 @@
 pub mod adb;
-pub mod android_sdk;
-pub mod avd_manager;
+pub mod avd;
 pub mod config;
 pub mod db;
+pub mod downloader;
 pub mod emulator_manager;
 pub mod error;
 pub mod exec;
+pub mod images;
 pub mod logging;
+pub mod paths;
+pub mod sdk_internal;

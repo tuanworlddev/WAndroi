@@ -2,10 +2,12 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::sdk::AppState;
-use crate::core::avd_manager::{self, AvdConfig, SystemImage};
+use crate::core::avd::{self, AvdSpec};
 use crate::core::db::{Instance, InstanceUpdate, NewInstance};
 use crate::core::emulator_manager::{self, Health, StartOptions};
 use crate::core::error::{Error, Result};
+use crate::core::images::{self, CatalogImage};
+use crate::core::sdk_internal;
 
 /// Notify the frontend that the instance list changed; it re-fetches.
 fn emit_changed(app: &AppHandle) {
@@ -14,18 +16,16 @@ fn emit_changed(app: &AppHandle) {
 
 #[derive(Clone, Serialize)]
 struct CreateProgress {
-    step: String, // "downloading" | "unzipping" | "installing" | "creating" | "done"
+    step: String, // "downloading" | "unzipping" | "creating" | "done"
     percent: u8,
 }
 
+/// arm64 Google Play images (API 33+): live catalog + installed flags.
 #[tauri::command]
-pub async fn list_system_images(app: AppHandle) -> Result<Vec<SystemImage>> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
-        state.avd_manager()?.list_system_images()
-    })
-    .await
-    .map_err(|e| Error::Other(e.to_string()))?
+pub async fn list_system_images() -> Result<Vec<CatalogImage>> {
+    tauri::async_runtime::spawn_blocking(move || Ok(images::catalog(true)))
+        .await
+        .map_err(|e| Error::Other(e.to_string()))?
 }
 
 #[derive(Debug, Deserialize)]
@@ -43,7 +43,6 @@ pub struct CreateDeviceRequest {
 pub async fn create_device(app: AppHandle, req: CreateDeviceRequest) -> Result<Instance> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let avd = state.avd_manager()?;
 
         let progress = |step: &str, percent: u8| {
             let _ = app.emit(
@@ -55,27 +54,34 @@ pub async fn create_device(app: AppHandle, req: CreateDeviceRequest) -> Result<I
             );
         };
 
-        // 1. Ensure the system image is installed.
-        if !avd.is_image_installed(&req.system_image) {
-            progress("downloading", 0);
-            avd.install_system_image(&req.system_image, |pct, phase| {
+        // 1. Ensure the system image is installed (download when needed).
+        if !images::is_installed(&req.system_image) {
+            if !state.licenses_accepted() {
+                return Err(Error::Other(
+                    "please accept the Android SDK license terms first".into(),
+                ));
+            }
+            sdk_internal::download_image(&req.system_image, &mut |_, phase, pct| {
                 progress(phase, pct);
             })?;
         }
 
-        // 2. Create the AVD (includes the target=android-0 fix + hw profile).
+        // 2. Create the AVD (pure Rust, isolated AVD home).
         progress("creating", 0);
-        let existing: Vec<String> = avd.list_avds()?.into_iter().map(|a| a.name).collect();
-        let avd_name = avd_manager::avd_name_from_display(&req.name, &existing);
-        let config = AvdConfig {
-            system_image: req.system_image.clone(),
-            resolution_width: req.resolution_width,
-            resolution_height: req.resolution_height,
-            dpi: req.dpi,
-            ram_mb: req.ram_mb,
-            cpu_cores: req.cpu_cores,
-        };
-        avd.create_avd(&avd_name, &config)?;
+        let existing: Vec<String> = avd::list_avds()?.into_iter().map(|a| a.name).collect();
+        let avd_name = avd::avd_name_from_display(&req.name, &existing);
+        avd::create_avd(
+            &avd_name,
+            &AvdSpec {
+                system_image: req.system_image.clone(),
+                display_name: req.name.clone(),
+                resolution_width: req.resolution_width,
+                resolution_height: req.resolution_height,
+                dpi: req.dpi,
+                ram_mb: req.ram_mb,
+                cpu_cores: req.cpu_cores,
+            },
+        )?;
 
         // 3. Record it in the database.
         let api_target = req.system_image.split(';').nth(1).unwrap_or("");
@@ -86,7 +92,7 @@ pub async fn create_device(app: AppHandle, req: CreateDeviceRequest) -> Result<I
         let instance = state.db.create_instance(&NewInstance {
             name: req.name.clone(),
             avd_name,
-            android_version: api_level.map(|a| avd_manager::android_version_name(a).to_string()),
+            android_version: api_level.map(|a| images::android_version_name(a).to_string()),
             api_level,
             system_image: Some(req.system_image.clone()),
             resolution_width: req.resolution_width as i64,
@@ -126,7 +132,7 @@ pub async fn start_instance(app: AppHandle, id: String) -> Result<Instance> {
             .unwrap_or_else(|| "host".into());
 
         let pid = emulator_manager::spawn_emulator(
-            &state.tool("emulator")?,
+            &state.emulator_bin()?,
             &StartOptions {
                 avd_name: inst.avd_name.clone(),
                 gpu_mode,
@@ -153,9 +159,9 @@ pub async fn start_instance(app: AppHandle, id: String) -> Result<Instance> {
             let result = state
                 .adb()
                 .and_then(|adb| emulator_manager::wait_for_boot(&adb, &serial, pid, 180));
-            let (status, log_level) = match &result {
-                Ok(()) => ("running", "info"),
-                Err(_) => ("error", "error"),
+            let status = match &result {
+                Ok(()) => "running",
+                Err(_) => "error",
             };
             let _ = state.db.update_instance(
                 &id2,
@@ -167,7 +173,6 @@ pub async fn start_instance(app: AppHandle, id: String) -> Result<Instance> {
             if let Err(e) = result {
                 log::warn!(target: "emulator", "boot failed: {e}");
             }
-            let _ = log_level;
             emit_changed(&app2);
         });
 
@@ -265,7 +270,6 @@ pub async fn stop_all_instances(app: AppHandle) -> Result<()> {
 }
 
 /// Reconcile DB status with reality (adb devices + process table).
-/// Called on app start and periodically by the frontend.
 #[tauri::command]
 pub async fn refresh_instances(app: AppHandle) -> Result<Vec<Instance>> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -273,11 +277,11 @@ pub async fn refresh_instances(app: AppHandle) -> Result<Vec<Instance>> {
         let instances = state.db.list_instances()?;
         let adb = match state.adb() {
             Ok(adb) => adb,
-            Err(_) => return Ok(instances), // no SDK: report as stored
+            Err(_) => return Ok(instances), // tools not installed yet
         };
 
         // Adopt emulators for our AVDs that we don't have a serial for
-        // (e.g. after a WAndroid restart or an externally started emulator).
+        // (e.g. after a WAndroid restart).
         let attached: Vec<String> = instances
             .iter()
             .filter_map(|i| i.adb_serial.clone())
@@ -317,7 +321,6 @@ pub async fn refresh_instances(app: AppHandle) -> Result<Vec<Instance>> {
                 Health::Stopped => "stopped",
             };
             if new_status != inst.status
-                // Don't flip booting→error while the boot watcher is still working.
                 && !(inst.status == "booting" && health == Health::AdbDisconnected)
             {
                 let clear = health == Health::Stopped;
@@ -356,7 +359,7 @@ pub async fn delete_device(app: AppHandle, id: String, delete_avd: bool) -> Resu
             }
         }
         if delete_avd {
-            state.avd_manager()?.delete_avd(&inst.avd_name)?;
+            avd::delete_avd(&inst.avd_name)?;
         }
         state.db.delete_instance(&id)?;
         emit_changed(&app);
@@ -376,10 +379,9 @@ pub async fn clone_device(app: AppHandle, id: String, new_name: String) -> Resul
                 "stop the instance before cloning (disk must not be in use)".into(),
             ));
         }
-        let avd = state.avd_manager()?;
-        let existing: Vec<String> = avd.list_avds()?.into_iter().map(|a| a.name).collect();
-        let target_avd = avd_manager::avd_name_from_display(&new_name, &existing);
-        avd.clone_avd(&src.avd_name, &target_avd)?;
+        let existing: Vec<String> = avd::list_avds()?.into_iter().map(|a| a.name).collect();
+        let target_avd = avd::avd_name_from_display(&new_name, &existing);
+        avd::clone_avd(&src.avd_name, &target_avd)?;
 
         let instance = state.db.create_instance(&NewInstance {
             name: new_name,
@@ -409,7 +411,7 @@ pub async fn get_avd_config(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let inst = state.db.get_instance(&id)?;
-        state.avd_manager()?.get_avd_config(&inst.avd_name)
+        avd::get_avd_config(&inst.avd_name)
     })
     .await
     .map_err(|e| Error::Other(e.to_string()))?

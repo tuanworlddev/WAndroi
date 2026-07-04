@@ -137,9 +137,8 @@ fn row_to_instance(row: &Row) -> rusqlite::Result<Instance> {
 
 impl Db {
     pub fn open_default() -> Result<Self> {
-        let dir = wandroid_dir();
-        std::fs::create_dir_all(&dir)?;
-        Self::open(dir.join("wandroid.db"))
+        std::fs::create_dir_all(wandroid_dir())?;
+        Self::open(super::paths::db_path())
     }
 
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {

@@ -36,15 +36,23 @@ pub struct StartOptions {
 }
 
 /// Spawn the emulator detached, in its own window. Returns the child PID.
-/// stdout/stderr go to a per-AVD log file under ~/.wandroid/logs/.
+/// stdout/stderr go to a per-AVD log file in the app's logs directory.
+///
+/// The environment pins everything to WAndroid's internal SDK and AVD home,
+/// fully isolated from any Android Studio installation on the machine.
 pub fn spawn_emulator(emulator_path: &str, opts: &StartOptions) -> Result<u32> {
-    let log_dir = super::config::wandroid_dir().join("logs");
+    let log_dir = super::paths::logs_dir();
     std::fs::create_dir_all(&log_dir)?;
+    std::fs::create_dir_all(super::paths::avd_home())?;
     let log_file = std::fs::File::create(log_dir.join(format!("emulator-{}.log", opts.avd_name)))?;
     let log_err = log_file.try_clone()?;
 
+    let sdk = super::paths::sdk_dir();
     let port_str = opts.port.to_string();
     let mut child = Command::new(emulator_path)
+        .env("ANDROID_HOME", &sdk)
+        .env("ANDROID_SDK_ROOT", &sdk)
+        .env("ANDROID_AVD_HOME", super::paths::avd_home())
         .args([
             "-avd",
             &opts.avd_name,
