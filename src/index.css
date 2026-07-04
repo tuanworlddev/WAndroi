@@ -1,0 +1,44 @@
+@import "tailwindcss";
+
+/* Class-based dark mode: <html class="dark"> toggles it (Settings > Theme). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  @apply bg-gray-100 text-gray-900 antialiased select-none dark:bg-gray-950 dark:text-gray-100;
+  font-family: var(--font-sans);
+}
+
+/* Subtle, fast transitions app-wide (spec: 150ms ease-out). */
+button,
+a,
+input,
+select {
+  transition:
+    background-color 150ms ease-out,
+    border-color 150ms ease-out,
+    color 150ms ease-out,
+    opacity 150ms ease-out,
+    box-shadow 150ms ease-out;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  @apply rounded-full bg-gray-300 dark:bg-gray-700;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}

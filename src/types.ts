@@ -1,0 +1,106 @@
+// Shared types mirroring the Rust structs exposed via Tauri commands.
+
+export type InstanceStatus = "stopped" | "booting" | "running" | "error";
+
+export interface Instance {
+  id: string;
+  name: string;
+  avd_name: string;
+  android_version: string | null;
+  api_level: number | null;
+  system_image: string | null;
+  resolution_width: number;
+  resolution_height: number;
+  dpi: number;
+  ram_mb: number;
+  cpu_cores: number;
+  adb_serial: string | null;
+  emulator_pid: number | null;
+  status: InstanceStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SdkBinary {
+  name: string;
+  path: string | null;
+  version: string | null;
+}
+
+export interface SdkStatus {
+  sdk_root: string | null;
+  source: string | null; // "env:ANDROID_HOME" | "env:ANDROID_SDK_ROOT" | "default" | "config"
+  ready: boolean;
+  adb: SdkBinary;
+  emulator: SdkBinary;
+  avdmanager: SdkBinary;
+  sdkmanager: SdkBinary;
+  java_home: string | null;
+  hypervisor_ok: boolean;
+  missing: string[];
+}
+
+export interface SystemImage {
+  package: string; // e.g. "system-images;android-36;google_apis_playstore;arm64-v8a"
+  api_level: number;
+  api_target: string; // e.g. "android-36.1"
+  tag: string; // e.g. "google_apis_playstore"
+  installed: boolean;
+  display_name: string;
+}
+
+export interface InstalledApp {
+  package: string;
+  version_name: string | null;
+  system: boolean;
+}
+
+export interface RemoteFile {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+  modified: string;
+}
+
+export interface LogEntry {
+  ts: string;
+  level: "debug" | "info" | "warn" | "error";
+  target: string;
+  message: string;
+}
+
+export interface OperationRecord {
+  id: number;
+  ts: string;
+  command: string;
+  status: "ok" | "error";
+  detail: string | null;
+}
+
+export type Page =
+  | "dashboard"
+  | "instances"
+  | "apps"
+  | "files"
+  | "gamepad"
+  | "settings"
+  | "logs";
+
+export interface KeyMapping {
+  id: string;
+  key: string; // e.g. "w", "space"
+  kind: "tap" | "swipe" | "hold";
+  x: number;
+  y: number;
+  x2: number | null;
+  y2: number | null;
+  duration_ms: number | null;
+}
+
+export interface KeymapProfile {
+  id: string;
+  name: string;
+  package: string;
+  mappings: KeyMapping[];
+}
