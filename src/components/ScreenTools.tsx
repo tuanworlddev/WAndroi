@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { adb, errorMessage, uiLog } from "../api";
+import { adb, errorMessage, notify } from "../api";
 import { Button, Spinner } from "./ui";
 
 /** Screenshot / recording / clipboard tools for a running instance. */
@@ -15,11 +15,11 @@ export default function ScreenTools({ instanceId }: { instanceId: string }) {
     setBusy("shot");
     try {
       const path = await adb.screenshot(instanceId);
-      uiLog("info", `Screenshot saved: ${path}`);
+      notify("success", `Screenshot saved: ${path}`);
       const data = await invoke<string>("read_image_base64", { path });
       setPreview({ path, data });
     } catch (e) {
-      uiLog("error", errorMessage(e));
+      notify("error", errorMessage(e));
     } finally {
       setBusy(null);
     }
@@ -27,13 +27,13 @@ export default function ScreenTools({ instanceId }: { instanceId: string }) {
 
   const record = async (seconds: number) => {
     setBusy("rec");
-    uiLog("info", `Recording ${seconds}s of screen (no audio)…`);
+    notify("success", `Recording ${seconds}s of screen (no audio)…`);
     try {
       const path = await adb.screenrecord(instanceId, seconds);
-      uiLog("info", `Recording saved: ${path}`);
+      notify("success", `Recording saved: ${path}`);
       await invoke("reveal_in_finder", { path });
     } catch (e) {
-      uiLog("error", errorMessage(e));
+      notify("error", errorMessage(e));
     } finally {
       setBusy(null);
     }
@@ -44,10 +44,10 @@ export default function ScreenTools({ instanceId }: { instanceId: string }) {
     setBusy("text");
     try {
       await adb.sendText(instanceId, text);
-      uiLog("info", "Text sent to device");
+      notify("success", "Text sent to device");
       setText("");
     } catch (e) {
-      uiLog("error", errorMessage(e));
+      notify("error", errorMessage(e));
     } finally {
       setBusy(null);
     }
@@ -87,11 +87,11 @@ export default function ScreenTools({ instanceId }: { instanceId: string }) {
 
       {preview && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+          className="animate-overlay-in fixed inset-0 z-50 flex items-center justify-center bg-black/50"
           onClick={() => setPreview(null)}
         >
           <div
-            className="max-h-[90vh] rounded-xl bg-white p-4 shadow-xl dark:bg-gray-900"
+            className="animate-modal-in max-h-[90vh] rounded-xl bg-white p-4 shadow-xl dark:bg-gray-900"
             onClick={(e) => e.stopPropagation()}
           >
             <img
@@ -108,9 +108,9 @@ export default function ScreenTools({ instanceId }: { instanceId: string }) {
                   onClick={() =>
                     invoke("copy_image_to_clipboard", { path: preview.path })
                       .then(() =>
-                        uiLog("info", "Screenshot copied to clipboard"),
+                        notify("success", "Screenshot copied to clipboard"),
                       )
-                      .catch((e) => uiLog("error", errorMessage(e)))
+                      .catch((e) => notify("error", errorMessage(e)))
                   }
                 >
                   Copy to clipboard

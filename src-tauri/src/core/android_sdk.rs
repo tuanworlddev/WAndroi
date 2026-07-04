@@ -30,21 +30,62 @@ pub struct DetectionEnv {
     pub config_sdk_path: Option<String>,
     pub android_home: Option<String>,
     pub android_sdk_root: Option<String>,
-    pub default_path: Option<PathBuf>,
+    /// Well-known install locations, tried in order (user default, Homebrew, …).
+    pub default_paths: Vec<PathBuf>,
+    /// An `adb` binary found on PATH; its SDK root is used as a candidate.
+    pub path_adb: Option<PathBuf>,
     pub java_home: Option<String>,
 }
 
 impl DetectionEnv {
     pub fn from_process(config_sdk_path: Option<String>) -> Self {
+        let home = dirs::home_dir();
+        let mut default_paths = Vec::new();
+        if let Some(h) = &home {
+            default_paths.push(h.join("Library/Android/sdk"));
+            default_paths.push(h.join("Android/sdk"));
+        }
+        // Homebrew: `brew install --cask android-commandlinetools` /
+        // `android-platform-tools` install under share/.
+        default_paths.push(PathBuf::from(
+            "/opt/homebrew/share/android-commandlinetools",
+        ));
+        default_paths.push(PathBuf::from("/usr/local/share/android-commandlinetools"));
+        default_paths.push(PathBuf::from("/opt/android-sdk"));
+
         Self {
             config_sdk_path,
             android_home: std::env::var("ANDROID_HOME").ok().filter(|v| !v.is_empty()),
             android_sdk_root: std::env::var("ANDROID_SDK_ROOT")
                 .ok()
                 .filter(|v| !v.is_empty()),
-            default_path: dirs::home_dir().map(|h| h.join("Library/Android/sdk")),
+            default_paths,
+            path_adb: which_adb(),
             java_home: std::env::var("JAVA_HOME").ok().filter(|v| !v.is_empty()),
         }
+    }
+}
+
+/// Locate `adb` on PATH (resolving symlinks, e.g. /opt/homebrew/bin/adb →
+/// ../share/android-commandlinetools/platform-tools/adb).
+fn which_adb() -> Option<PathBuf> {
+    let path_var = std::env::var("PATH").ok()?;
+    for dir in path_var.split(':') {
+        let candidate = Path::new(dir).join("adb");
+        if candidate.is_file() {
+            return std::fs::canonicalize(&candidate).ok().or(Some(candidate));
+        }
+    }
+    None
+}
+
+/// SDK root implied by an adb path (`<root>/platform-tools/adb`).
+fn sdk_root_from_adb(adb: &Path) -> Option<PathBuf> {
+    let platform_tools = adb.parent()?;
+    if platform_tools.file_name()? == "platform-tools" {
+        platform_tools.parent().map(Path::to_path_buf)
+    } else {
+        None
     }
 }
 
@@ -68,8 +109,11 @@ fn pick_sdk_root(env: &DetectionEnv) -> Option<(PathBuf, String)> {
     if let Some(p) = &env.android_sdk_root {
         candidates.push((PathBuf::from(p), "env:ANDROID_SDK_ROOT".into()));
     }
-    if let Some(p) = &env.default_path {
+    for p in &env.default_paths {
         candidates.push((p.clone(), "default".into()));
+    }
+    if let Some(root) = env.path_adb.as_deref().and_then(sdk_root_from_adb) {
+        candidates.push((root, "path:adb".into()));
     }
     candidates
         .into_iter()
@@ -102,6 +146,44 @@ fn find_binary(root: &Path, rel_candidates: &[&str], name: &str) -> SdkBinary {
         path: None,
         version: None,
     }
+}
+
+/// Compare dotted revision strings ("21.0" > "19.0" > "9").
+fn revision_key(rev: &str) -> Vec<u32> {
+    rev.split('.')
+        .map(|part| part.trim().parse().unwrap_or(0))
+        .collect()
+}
+
+/// Find a cmdline-tools binary, scanning every installed copy
+/// (`cmdline-tools/latest`, `latest-2`, `21.0`, …) and picking the newest.
+/// sdkmanager installs a fresh copy as `latest-2` when `latest` already
+/// exists, so hardcoding `latest` misses user-installed upgrades.
+fn find_cmdline_tool(root: &Path, name: &str) -> SdkBinary {
+    let mut best: Option<(Vec<u32>, PathBuf, Option<String>)> = None;
+    if let Ok(entries) = std::fs::read_dir(root.join("cmdline-tools")) {
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            let bin = dir.join("bin").join(name);
+            if !bin.is_file() {
+                continue;
+            }
+            let version = package_revision(&dir);
+            let key = version.as_deref().map(revision_key).unwrap_or_default();
+            if best.as_ref().map(|(k, _, _)| key > *k).unwrap_or(true) {
+                best = Some((key, bin, version));
+            }
+        }
+    }
+    if let Some((_, path, version)) = best {
+        return SdkBinary {
+            name: name.into(),
+            path: Some(path.to_string_lossy().into_owned()),
+            version,
+        };
+    }
+    // Legacy layout fallback.
+    find_binary(root, &[&format!("tools/bin/{name}")], name)
 }
 
 fn detect_java(env: &DetectionEnv) -> Option<String> {
@@ -147,22 +229,8 @@ pub fn detect(env: &DetectionEnv) -> SdkStatus {
         Some(root) => (
             find_binary(root, &["platform-tools/adb"], "adb"),
             find_binary(root, &["emulator/emulator"], "emulator"),
-            find_binary(
-                root,
-                &[
-                    "cmdline-tools/latest/bin/avdmanager",
-                    "tools/bin/avdmanager",
-                ],
-                "avdmanager",
-            ),
-            find_binary(
-                root,
-                &[
-                    "cmdline-tools/latest/bin/sdkmanager",
-                    "tools/bin/sdkmanager",
-                ],
-                "sdkmanager",
-            ),
+            find_cmdline_tool(root, "avdmanager"),
+            find_cmdline_tool(root, "sdkmanager"),
         ),
         None => (
             empty("adb"),
@@ -218,7 +286,8 @@ mod tests {
             config_sdk_path: None,
             android_home: None,
             android_sdk_root: None,
-            default_path,
+            default_paths: default_path.into_iter().collect(),
+            path_adb: None,
             java_home: None,
         }
     }
@@ -234,10 +303,20 @@ mod tests {
         std::fs::create_dir_all(dir.join("emulator")).unwrap();
         std::fs::write(dir.join("emulator/emulator"), "").unwrap();
         if with_cmdline_tools {
-            std::fs::create_dir_all(dir.join("cmdline-tools/latest/bin")).unwrap();
-            std::fs::write(dir.join("cmdline-tools/latest/bin/avdmanager"), "").unwrap();
-            std::fs::write(dir.join("cmdline-tools/latest/bin/sdkmanager"), "").unwrap();
+            add_cmdline_tools(dir, "latest", "19.0");
         }
+    }
+
+    fn add_cmdline_tools(dir: &Path, subdir: &str, revision: &str) {
+        let base = dir.join("cmdline-tools").join(subdir);
+        std::fs::create_dir_all(base.join("bin")).unwrap();
+        std::fs::write(base.join("bin/avdmanager"), "").unwrap();
+        std::fs::write(base.join("bin/sdkmanager"), "").unwrap();
+        std::fs::write(
+            base.join("source.properties"),
+            format!("Pkg.Revision={revision}\n"),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -281,6 +360,67 @@ mod tests {
         assert!(status.missing.contains(&"sdkmanager".to_string()));
         assert!(status.adb.path.is_some());
         std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn newest_cmdline_tools_copy_wins() {
+        // sdkmanager installs upgrades as latest-2 next to a stale latest.
+        let tmp = std::env::temp_dir().join(format!("wandroid-test-ct-{}", std::process::id()));
+        let sdk = tmp.join("sdk");
+        make_fake_sdk(&sdk, false);
+        add_cmdline_tools(&sdk, "latest", "19.0");
+        add_cmdline_tools(&sdk, "latest-2", "21.0");
+
+        let status = detect(&env_with(Some(sdk.clone())));
+        assert_eq!(status.avdmanager.version.as_deref(), Some("21.0"));
+        assert!(status
+            .avdmanager
+            .path
+            .as_deref()
+            .unwrap()
+            .contains("latest-2"));
+        assert_eq!(status.sdkmanager.version.as_deref(), Some("21.0"));
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn sdk_root_derived_from_path_adb() {
+        let tmp = std::env::temp_dir().join(format!("wandroid-test-pa-{}", std::process::id()));
+        let sdk = tmp.join("brew-sdk");
+        make_fake_sdk(&sdk, true);
+
+        let mut env = env_with(None);
+        env.path_adb = Some(sdk.join("platform-tools/adb"));
+        let status = detect(&env);
+        assert_eq!(status.source.as_deref(), Some("path:adb"));
+        assert_eq!(
+            status.sdk_root.as_deref(),
+            Some(sdk.to_string_lossy().as_ref())
+        );
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn later_default_path_is_tried() {
+        let tmp = std::env::temp_dir().join(format!("wandroid-test-dp-{}", std::process::id()));
+        let brew_sdk = tmp.join("homebrew/share/android-commandlinetools");
+        make_fake_sdk(&brew_sdk, true);
+
+        let mut env = env_with(None);
+        env.default_paths = vec![tmp.join("missing/sdk"), brew_sdk.clone()];
+        let status = detect(&env);
+        assert_eq!(
+            status.sdk_root.as_deref(),
+            Some(brew_sdk.to_string_lossy().as_ref())
+        );
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn revision_ordering() {
+        assert!(revision_key("21.0") > revision_key("19.0"));
+        assert!(revision_key("9") < revision_key("19.0"));
+        assert!(revision_key("12.0.1") > revision_key("12.0"));
     }
 
     #[test]

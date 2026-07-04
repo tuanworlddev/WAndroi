@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "../store";
-import { refreshSdkStatus, setSdkPath, errorMessage, uiLog } from "../api";
+import { refreshSdkStatus, setSdkPath, errorMessage, notify } from "../api";
 import { Card, Button, Spinner } from "./ui";
 
 const SETUP_STEPS = [
@@ -57,9 +57,9 @@ export default function SdkStatusCard() {
     try {
       const status = await refreshSdkStatus();
       setSdkStatus(status);
-      uiLog("info", `SDK re-detected: ${status.sdk_root ?? "not found"}`);
+      notify("success", `SDK re-detected: ${status.sdk_root ?? "not found"}`);
     } catch (e) {
-      uiLog("error", errorMessage(e));
+      notify("error", errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -75,14 +75,14 @@ export default function SdkStatusCard() {
     try {
       const status = await setSdkPath(dir);
       setSdkStatus(status);
-      uiLog(
-        status.ready ? "info" : "warn",
+      notify(
+        status.ready ? "success" : "info",
         status.ready
           ? `SDK path set: ${dir}`
           : `Path saved, but components are missing: ${status.missing.join(", ")}`,
       );
     } catch (e) {
-      uiLog("error", errorMessage(e));
+      notify("error", errorMessage(e));
     } finally {
       setBusy(false);
     }

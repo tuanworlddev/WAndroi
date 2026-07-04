@@ -6,6 +6,8 @@ import {
   getSettings,
   listInstances,
   refreshInstances,
+  refreshSdkStatus,
+  notify,
   uiLog,
   errorMessage,
 } from "./api";
@@ -14,6 +16,7 @@ import Sidebar from "./components/Sidebar";
 import TopBar from "./components/TopBar";
 import LogDrawer from "./components/LogDrawer";
 import SetupWizard from "./components/SetupWizard";
+import Toaster from "./components/Toaster";
 import Dashboard from "./pages/Dashboard";
 import Instances from "./pages/Instances";
 import Apps from "./pages/Apps";
@@ -66,6 +69,21 @@ export default function App() {
       })
       .catch((e) => uiLog("error", errorMessage(e)));
 
+    // While the SDK isn't ready, keep re-detecting so a fresh install
+    // (Android Studio, brew, sdkmanager) is picked up without user action.
+    const sdkTimer = setInterval(() => {
+      if (useApp.getState().sdkStatus?.ready) return;
+      refreshSdkStatus()
+        .then((status) => {
+          const wasReady = useApp.getState().sdkStatus?.ready;
+          setSdkStatus(status);
+          if (status.ready && !wasReady) {
+            notify("success", `Android SDK detected at ${status.sdk_root}`);
+          }
+        })
+        .catch(() => {});
+    }, 10000);
+
     // Initial load reconciles stored status with reality.
     refreshInstances().then(setInstances).catch(console.error);
 
@@ -80,6 +98,7 @@ export default function App() {
     return () => {
       unlisten.then((fn) => fn());
       clearInterval(timer);
+      clearInterval(sdkTimer);
     };
   }, [setSdkStatus, setInstances]);
 
@@ -94,6 +113,7 @@ export default function App() {
         <LogDrawer />
       </div>
       <SetupWizard />
+      <Toaster />
     </div>
   );
 }

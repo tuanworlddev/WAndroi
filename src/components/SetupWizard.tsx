@@ -23,8 +23,8 @@ export default function SetupWizard() {
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40">
-      <div className="max-h-[90vh] w-[560px] overflow-y-auto rounded-xl border border-gray-200 bg-white p-6 shadow-xl dark:border-gray-700 dark:bg-gray-900">
+    <div className="animate-overlay-in fixed inset-0 z-40 flex items-center justify-center bg-black/40">
+      <div className="animate-modal-in max-h-[90vh] w-[560px] overflow-y-auto rounded-xl border border-gray-200 bg-white p-6 shadow-xl dark:border-gray-700 dark:bg-gray-900">
         <div className="mb-4 flex items-center gap-2">
           {[0, 1, 2].map((i) => (
             <span

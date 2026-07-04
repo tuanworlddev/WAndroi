@@ -32,6 +32,57 @@ select {
     box-shadow 150ms ease-out;
 }
 
+/* Toast + modal micro-animations */
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@keyframes toast-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.animate-toast-in {
+  animation: toast-in 180ms ease-out;
+}
+.animate-toast-out {
+  animation: toast-out 200ms ease-out forwards;
+}
+.animate-modal-in {
+  animation: modal-in 150ms ease-out;
+}
+.animate-overlay-in {
+  animation: overlay-in 150ms ease-out;
+}
+
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;

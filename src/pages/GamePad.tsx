@@ -1,9 +1,36 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { KeyMapping, KeymapProfile } from "../types";
-import { adb, errorMessage, uiLog } from "../api";
+import { adb, errorMessage, notify } from "../api";
 import { Card, Button, EmptyState, Spinner } from "../components/ui";
 import InstanceSelector from "../components/InstanceSelector";
+
+/** Profile-level validation: returns human-readable problems (empty = valid). */
+export function validateProfile(profile: KeymapProfile): string[] {
+  const problems: string[] = [];
+  if (!profile.name.trim()) problems.push("Profile name is required");
+  if (profile.package && !/^[a-zA-Z][\w.]*(\.[\w]+)+$/.test(profile.package))
+    problems.push("App package looks invalid (e.g. com.example.game)");
+  const seen = new Set<string>();
+  for (const m of profile.mappings) {
+    if (!m.key.trim()) {
+      problems.push("Every mapping needs a key");
+      break;
+    }
+    if (seen.has(m.key)) {
+      problems.push(`Key "${m.key}" is mapped more than once`);
+      break;
+    }
+    seen.add(m.key);
+  }
+  if (
+    profile.mappings.some(
+      (m) => m.kind === "swipe" && (m.x2 === null || m.y2 === null),
+    )
+  )
+    problems.push("Swipe mappings need a target point (use ⌖)");
+  return problems;
+}
 
 const listProfiles = () => invoke<KeymapProfile[]>("list_keymap_profiles");
 const saveProfile = (profile: KeymapProfile) =>
@@ -77,7 +104,7 @@ export default function GamePad() {
         setProfiles(list);
         setSelectedId((cur) => cur ?? list[0]?.id ?? null);
       })
-      .catch((e) => uiLog("error", errorMessage(e)));
+      .catch((e) => notify("error", errorMessage(e)));
   }, []);
 
   useEffect(() => {
@@ -90,15 +117,21 @@ export default function GamePad() {
     setDirty(true);
   };
 
+  const problems = profile ? validateProfile(profile) : [];
+
   const persist = async () => {
     if (!profile) return;
+    if (problems.length > 0) {
+      notify("error", problems[0]);
+      return;
+    }
     try {
       const saved = await saveProfile(profile);
       setDirty(false);
-      uiLog("info", `Profile "${saved.name}" saved`);
+      notify("success", `Profile "${saved.name}" saved`);
       refresh();
     } catch (e) {
-      uiLog("error", errorMessage(e));
+      notify("error", errorMessage(e));
     }
   };
 
@@ -164,7 +197,7 @@ export default function GamePad() {
       const data = await invoke<string>("read_image_base64", { path });
       setCapture({ mappingId, point, data, natW: 0, natH: 0 });
     } catch (e) {
-      uiLog("error", errorMessage(e));
+      notify("error", errorMessage(e));
     }
   };
 
@@ -241,7 +274,7 @@ export default function GamePad() {
                   refresh();
                   setSelectedId(saved.id);
                 } catch (e) {
-                  uiLog("error", errorMessage(e));
+                  notify("error", errorMessage(e));
                 }
               }}
             >
@@ -263,17 +296,31 @@ export default function GamePad() {
             title="Mappings"
             actions={
               <>
-                <label className="flex items-center gap-1.5 text-xs">
+                <label
+                  className="flex items-center gap-1.5 text-xs"
+                  title={
+                    !instanceId
+                      ? "Start a device first"
+                      : problems.length > 0
+                        ? problems[0]
+                        : undefined
+                  }
+                >
                   <input
                     type="checkbox"
                     checked={active}
                     onChange={(e) => setActive(e.target.checked)}
-                    disabled={!instanceId}
+                    disabled={!instanceId || problems.length > 0}
                     className="accent-emerald-600"
                   />
                   {active ? "Mapping ON — keys are captured" : "Enable mapping"}
                 </label>
-                <Button onClick={persist} disabled={!dirty} variant="primary">
+                <Button
+                  onClick={persist}
+                  disabled={!dirty}
+                  variant="primary"
+                  title={problems[0]}
+                >
                   Save
                 </Button>
                 <Button
@@ -282,7 +329,7 @@ export default function GamePad() {
                     if (!window.confirm(`Delete profile "${profile.name}"?`))
                       return;
                     await deleteProfile(profile.id).catch((e) =>
-                      uiLog("error", errorMessage(e)),
+                      notify("error", errorMessage(e)),
                     );
                     setSelectedId(null);
                     refresh();
@@ -318,6 +365,14 @@ export default function GamePad() {
                 />
               </label>
             </div>
+
+            {dirty && problems.length > 0 && (
+              <ul className="mb-3 space-y-0.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-600 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
+                {problems.map((p) => (
+                  <li key={p}>• {p}</li>
+                ))}
+              </ul>
+            )}
 
             <div className="mb-2 flex gap-2">
               <Button
@@ -358,8 +413,10 @@ export default function GamePad() {
                   onClick={() =>
                     adb
                       .launch(instanceId, profile.package)
-                      .then(() => uiLog("info", `Launched ${profile.package}`))
-                      .catch((e) => uiLog("error", errorMessage(e)))
+                      .then(() =>
+                        notify("success", `Launched ${profile.package}`),
+                      )
+                      .catch((e) => notify("error", errorMessage(e)))
                   }
                 >
                   ▶ Launch app
@@ -501,7 +558,7 @@ export default function GamePad() {
 
       {capture && (
         <div
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-2 bg-black/60"
+          className="animate-overlay-in fixed inset-0 z-50 flex flex-col items-center justify-center gap-2 bg-black/60"
           onClick={() => setCapture(null)}
         >
           <div className="text-sm text-white">

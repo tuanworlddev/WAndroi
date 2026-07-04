@@ -10,7 +10,7 @@ import {
   cloneDevice,
   getHostResources,
   errorMessage,
-  uiLog,
+  notify,
 } from "../api";
 import { Card, Button, EmptyState, Spinner } from "../components/ui";
 import StatusDot from "../components/StatusDot";
@@ -27,9 +27,9 @@ function InstanceRow({ inst }: { inst: Instance }) {
     setBusy(true);
     try {
       await fn();
-      if (okMsg) uiLog("info", okMsg);
+      if (okMsg) notify("success", okMsg);
     } catch (e) {
-      uiLog("error", errorMessage(e));
+      notify("error", errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -47,7 +47,7 @@ function InstanceRow({ inst }: { inst: Instance }) {
         if (!ok) return;
       }
       await startInstance(inst.id);
-      uiLog(
+      notify(
         "info",
         `Starting "${inst.name}" — the emulator opens in its own window`,
       );
@@ -81,7 +81,7 @@ function InstanceRow({ inst }: { inst: Instance }) {
         <div className="flex items-center gap-1.5">
           {inst.status === "stopped" || inst.status === "error" ? (
             <Button variant="primary" onClick={start} disabled={busy}>
-              Start
+              {busy ? <Spinner /> : "Start"}
             </Button>
           ) : (
             <Button
@@ -90,7 +90,7 @@ function InstanceRow({ inst }: { inst: Instance }) {
               }
               disabled={busy}
             >
-              Stop
+              {busy ? <Spinner /> : "Stop"}
             </Button>
           )}
           {inst.status === "running" && (
@@ -154,11 +154,20 @@ function InstanceRow({ inst }: { inst: Instance }) {
                   variant="primary"
                   onClick={() =>
                     act(async () => {
-                      await cloneDevice(inst.id, cloneName);
+                      await cloneDevice(inst.id, cloneName.trim());
                       setCloneName(null);
-                    }, `Cloned "${inst.name}" → "${cloneName}"`)
+                    }, `Cloned "${inst.name}" → "${cloneName.trim()}"`)
                   }
-                  disabled={busy}
+                  disabled={
+                    busy || !cloneName.trim() || cloneName.trim().length > 40
+                  }
+                  title={
+                    !cloneName.trim()
+                      ? "Enter a name for the clone"
+                      : cloneName.trim().length > 40
+                        ? "Keep the name under 40 characters"
+                        : undefined
+                  }
                 >
                   OK
                 </Button>
@@ -229,7 +238,7 @@ export default function Instances() {
               onClick={() => {
                 if (window.confirm("Stop all running instances?")) {
                   stopAllInstances().catch((e) =>
-                    uiLog("error", errorMessage(e)),
+                    notify("error", errorMessage(e)),
                   );
                 }
               }}

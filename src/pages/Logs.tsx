@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import type { OperationRecord } from "../types";
-import { getOperationHistory, errorMessage, uiLog } from "../api";
+import { getOperationHistory, errorMessage, notify } from "../api";
 import { Card, Button, EmptyState, Spinner } from "../components/ui";
 
 interface ParsedLog {
@@ -51,7 +51,7 @@ export default function Logs() {
       .then((raw) =>
         setLines(raw.map(parseLine).filter((l): l is ParsedLog => l !== null)),
       )
-      .catch((e) => uiLog("error", errorMessage(e)))
+      .catch((e) => notify("error", errorMessage(e)))
       .finally(() => setLoading(false));
     getOperationHistory().then(setHistory).catch(console.error);
   };
@@ -69,10 +69,10 @@ export default function Logs() {
     if (!dest) return;
     try {
       const path = await invoke<string>("export_logs", { destination: dest });
-      uiLog("info", `Logs exported to ${path}`);
+      notify("success", `Logs exported to ${path}`);
       await invoke("reveal_in_finder", { path });
     } catch (e) {
-      uiLog("error", errorMessage(e));
+      notify("error", errorMessage(e));
     }
   };
 

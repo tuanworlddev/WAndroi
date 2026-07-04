@@ -42,6 +42,12 @@ export function uiLog(
   });
 }
 
+/** User-facing outcome: shows a toast AND records it in the activity feed. */
+export function notify(kind: "success" | "error" | "info", message: string) {
+  useApp.getState().pushToast(kind, message);
+  uiLog(kind === "success" ? "info" : kind, message);
+}
+
 // ---- SDK ----
 
 export const getSdkStatus = () => invoke<SdkStatus>("get_android_sdk_status");

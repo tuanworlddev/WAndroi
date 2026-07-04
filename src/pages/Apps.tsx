@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { InstalledApp } from "../types";
-import { adb, errorMessage, uiLog } from "../api";
+import { adb, errorMessage, notify } from "../api";
 import { Card, Button, EmptyState, Spinner } from "../components/ui";
 import InstanceSelector from "../components/InstanceSelector";
 
@@ -33,9 +33,9 @@ function AppRow({
           setBusy(true);
           try {
             await adb.launch(instanceId, app.package);
-            uiLog("info", `Launched ${app.package}`);
+            notify("success", `Launched ${app.package}`);
           } catch (e) {
-            uiLog("error", errorMessage(e));
+            notify("error", errorMessage(e));
           } finally {
             setBusy(false);
           }
@@ -52,10 +52,10 @@ function AppRow({
             setBusy(true);
             try {
               await adb.uninstall(instanceId, app.package);
-              uiLog("info", `Uninstalled ${app.package}`);
+              notify("success", `Uninstalled ${app.package}`);
               onChanged();
             } catch (e) {
-              uiLog("error", errorMessage(e));
+              notify("error", errorMessage(e));
             } finally {
               setBusy(false);
             }
@@ -92,7 +92,7 @@ export default function Apps() {
       }
       setApps(list);
     } catch (e) {
-      uiLog("error", errorMessage(e));
+      notify("error", errorMessage(e));
       setApps([]);
     } finally {
       setLoading(false);
@@ -108,17 +108,17 @@ export default function Apps() {
       if (!instanceId) return;
       const apks = paths.filter((p) => p.toLowerCase().endsWith(".apk"));
       if (apks.length === 0) {
-        uiLog("warn", "Drop .apk files to install");
+        notify("info", "Drop .apk files to install");
         return;
       }
       setInstalling(true);
       for (const apk of apks) {
         try {
-          uiLog("info", `Installing ${apk.split("/").pop()}…`);
+          notify("info", `Installing ${apk.split("/").pop()}…`);
           await adb.installApk(instanceId, apk);
-          uiLog("info", `Installed ${apk.split("/").pop()}`);
+          notify("success", `Installed ${apk.split("/").pop()}`);
         } catch (e) {
-          uiLog("error", errorMessage(e));
+          notify("error", errorMessage(e));
         }
       }
       setInstalling(false);
@@ -181,8 +181,8 @@ export default function Apps() {
                   onClick={() =>
                     adb
                       .openPlayStore(instanceId)
-                      .then(() => uiLog("info", "Play Store opened"))
-                      .catch((e) => uiLog("error", errorMessage(e)))
+                      .then(() => notify("success", "Play Store opened"))
+                      .catch((e) => notify("error", errorMessage(e)))
                   }
                 >
                   Open Play Store

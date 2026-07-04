@@ -1,7 +1,18 @@
 import { create } from "zustand";
 import type { Instance, LogEntry, Page, SdkStatus } from "./types";
 
+export interface Toast {
+  id: number;
+  kind: "success" | "error" | "info";
+  message: string;
+  leaving?: boolean;
+}
+
 interface AppState {
+  toasts: Toast[];
+  pushToast: (kind: Toast["kind"], message: string) => void;
+  dismissToast: (id: number) => void;
+
   page: Page;
   setPage: (page: Page) => void;
 
@@ -26,8 +37,28 @@ interface AppState {
 }
 
 const MAX_UI_LOGS = 500;
+const TOAST_LIFETIME_MS = 4000;
+const TOAST_LEAVE_MS = 200;
+let nextToastId = 1;
 
 export const useApp = create<AppState>((set) => ({
+  toasts: [],
+  pushToast: (kind, message) => {
+    const id = nextToastId++;
+    set((s) => ({ toasts: [...s.toasts.slice(-4), { id, kind, message }] }));
+    setTimeout(() => useApp.getState().dismissToast(id), TOAST_LIFETIME_MS);
+  },
+  dismissToast: (id) => {
+    // Two-phase removal so the leave animation can play.
+    set((s) => ({
+      toasts: s.toasts.map((t) => (t.id === id ? { ...t, leaving: true } : t)),
+    }));
+    setTimeout(
+      () => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+      TOAST_LEAVE_MS,
+    );
+  },
+
   page: "dashboard",
   setPage: (page) => set({ page }),
 

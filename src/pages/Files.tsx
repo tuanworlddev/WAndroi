@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type { RemoteFile } from "../types";
-import { adb, errorMessage, uiLog } from "../api";
+import { adb, errorMessage, notify } from "../api";
 import { Card, Button, EmptyState, Spinner } from "../components/ui";
 import InstanceSelector from "../components/InstanceSelector";
 
@@ -46,7 +46,7 @@ export default function Files() {
       );
       setFiles(list);
     } catch (e) {
-      uiLog("error", errorMessage(e));
+      notify("error", errorMessage(e));
       setFiles([]);
     } finally {
       setLoading(false);
@@ -61,10 +61,10 @@ export default function Files() {
     setBusy(true);
     try {
       await fn();
-      if (okMsg) uiLog("info", okMsg);
+      if (okMsg) notify("success", okMsg);
       await refresh();
     } catch (e) {
-      uiLog("error", errorMessage(e));
+      notify("error", errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -78,7 +78,7 @@ export default function Files() {
     await act(async () => {
       for (const host of paths) {
         const name = host.split("/").pop() ?? "file";
-        uiLog("info", `Uploading ${name}…`);
+        notify("success", `Uploading ${name}…`);
         await adb.pushFile(instanceId, host, `${path}/${name}`);
       }
     }, `Uploaded ${paths.length} file(s) to ${path}`);
@@ -125,9 +125,16 @@ export default function Files() {
               <Button
                 onClick={() =>
                   act(async () => {
-                    const name = window.prompt("New folder name");
-                    if (name)
-                      await adb.mkdir(instanceId, `${path}/${name.trim()}`);
+                    const name = window.prompt("New folder name")?.trim();
+                    if (!name) return;
+                    if (/[/\\:*?"<>|]/.test(name)) {
+                      notify(
+                        "error",
+                        'Folder names cannot contain / \\ : * ? " < > |',
+                      );
+                      return;
+                    }
+                    await adb.mkdir(instanceId, `${path}/${name}`);
                   })
                 }
                 disabled={busy}
@@ -208,12 +215,21 @@ export default function Files() {
                             await adb.renamePath(
                               instanceId,
                               renaming.from,
-                              `${path}/${renaming.to}`,
+                              `${path}/${renaming.to.trim()}`,
                             );
                             setRenaming(null);
                           }, "Renamed")
                         }
-                        disabled={busy}
+                        disabled={
+                          busy ||
+                          !renaming.to.trim() ||
+                          /[/\\:*?"<>|]/.test(renaming.to)
+                        }
+                        title={
+                          /[/\\:*?"<>|]/.test(renaming.to)
+                            ? "Name contains invalid characters"
+                            : undefined
+                        }
                       >
                         OK
                       </Button>

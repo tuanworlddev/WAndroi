@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "../store";
-import { getSettings, updateSetting, errorMessage, uiLog } from "../api";
+import { getSettings, updateSetting, errorMessage, notify } from "../api";
 import { Card, Button } from "../components/ui";
 import SdkStatusCard from "../components/SdkStatusCard";
 import { applyTheme } from "../theme";
@@ -19,7 +19,7 @@ export default function Settings() {
         setSettings(s);
         setLoaded(true);
       })
-      .catch((e) => uiLog("error", errorMessage(e)));
+      .catch((e) => notify("error", errorMessage(e)));
   }, [setSettings]);
 
   const set = async (key: string, value: string) => {
@@ -28,7 +28,7 @@ export default function Settings() {
       await updateSetting(key, value);
       if (key === "theme") applyTheme(value);
     } catch (e) {
-      uiLog("error", errorMessage(e));
+      notify("error", errorMessage(e));
     }
   };
 
