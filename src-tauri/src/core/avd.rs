@@ -251,6 +251,12 @@ pub fn delete_avd(name: &str) -> Result<()> {
     if ini.exists() {
         std::fs::remove_file(&ini)?;
     }
+    // Reclaim any COW base this AVD was the last user of.
+    if let Ok((n, freed)) = super::qcow2_manager::gc_bases(&paths::avd_home()) {
+        if n > 0 {
+            log::info!(target: "avd", "delete {name}: reclaimed {n} base(s), {} MB", freed / (1024 * 1024));
+        }
+    }
     Ok(())
 }
 

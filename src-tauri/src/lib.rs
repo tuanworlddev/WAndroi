@@ -35,6 +35,8 @@ pub fn run() {
             commands::devices::refresh_instances,
             commands::devices::delete_device,
             commands::devices::clone_device,
+            commands::devices::clone_device_bulk,
+            commands::devices::get_storage_stats,
             commands::devices::get_host_resources,
             commands::devices::get_avd_config,
             commands::adb::adb_install_apk,

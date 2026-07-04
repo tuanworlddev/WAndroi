@@ -378,6 +378,22 @@ pub async fn delete_device(app: AppHandle, id: String, delete_avd: bool) -> Resu
 
 #[tauri::command]
 pub async fn clone_device(app: AppHandle, id: String, new_name: String) -> Result<Instance> {
+    let mut list = clone_device_bulk(app, id, new_name, 1).await?;
+    list.pop()
+        .ok_or_else(|| Error::Other("clone produced no instance".into()))
+}
+
+/// Copy-on-write clone `count` times from one source. The source's userdata
+/// is frozen into a shared base once; every clone is a thin delta on it — so
+/// making 20 clones costs ~20 small overlays, not 20 full-disk copies. This
+/// is the v1.5 density path.
+#[tauri::command]
+pub async fn clone_device_bulk(
+    app: AppHandle,
+    id: String,
+    new_name: String,
+    count: u32,
+) -> Result<Vec<Instance>> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let src = state.db.get_instance(&id)?;
@@ -386,27 +402,134 @@ pub async fn clone_device(app: AppHandle, id: String, new_name: String) -> Resul
                 "stop the instance before cloning (disk must not be in use)".into(),
             ));
         }
-        let existing: Vec<String> = avd::list_avds()?.into_iter().map(|a| a.name).collect();
-        let target_avd = avd::avd_name_from_display(&new_name, &existing);
-        avd::clone_avd(&src.avd_name, &target_avd)?;
+        let count = count.clamp(1, 40);
+        let mut created = Vec::new();
+        for i in 0..count {
+            // Numbered names when cloning many: "Name 1", "Name 2", …
+            let display = if count == 1 {
+                new_name.clone()
+            } else {
+                format!("{new_name} {}", i + 1)
+            };
+            let existing: Vec<String> = avd::list_avds()?.into_iter().map(|a| a.name).collect();
+            let target_avd = avd::avd_name_from_display(&display, &existing);
+            avd::clone_avd(&src.avd_name, &target_avd)?;
 
-        let instance = state.db.create_instance(&NewInstance {
-            name: new_name,
-            avd_name: target_avd,
-            android_version: src.android_version.clone(),
-            api_level: src.api_level,
-            system_image: src.system_image.clone(),
-            resolution_width: src.resolution_width,
-            resolution_height: src.resolution_height,
-            dpi: src.dpi,
-            ram_mb: src.ram_mb,
-            cpu_cores: src.cpu_cores,
-        })?;
+            let instance = state.db.create_instance(&NewInstance {
+                name: display,
+                avd_name: target_avd,
+                android_version: src.android_version.clone(),
+                api_level: src.api_level,
+                system_image: src.system_image.clone(),
+                resolution_width: src.resolution_width,
+                resolution_height: src.resolution_height,
+                dpi: src.dpi,
+                ram_mb: src.ram_mb,
+                cpu_cores: src.cpu_cores,
+            })?;
+            created.push(instance);
+        }
         emit_changed(&app);
-        Ok(instance)
+        log::info!(target: "avd", "bulk clone: {count} COW clones of {}", src.name);
+        Ok(created)
     })
     .await
     .map_err(|e| Error::Other(e.to_string()))?
+}
+
+/// Storage overview for the UI: how much the COW clones save.
+#[derive(Serialize)]
+pub struct StorageStats {
+    pub avd_total_mb: u64,
+    pub base_images_mb: u64,
+    pub base_count: u32,
+    /// Rough sum of each clone's virtual userdata size that is NOT physically
+    /// duplicated thanks to sharing — the disk COW saved.
+    pub saved_mb: u64,
+}
+
+#[tauri::command]
+pub fn get_storage_stats() -> Result<StorageStats> {
+    fn dir_mb(p: &std::path::Path) -> u64 {
+        fn walk(p: &std::path::Path) -> u64 {
+            let mut t = 0;
+            if let Ok(rd) = std::fs::read_dir(p) {
+                for e in rd.flatten() {
+                    let path = e.path();
+                    if path.is_dir() {
+                        t += walk(&path);
+                    } else if let Ok(m) = e.metadata() {
+                        t += m.len();
+                    }
+                }
+            }
+            t
+        }
+        walk(p) / (1024 * 1024)
+    }
+    let avd_home = crate::core::paths::avd_home();
+    let bases = crate::core::qcow2_manager::base_images_dir();
+    let base_count = std::fs::read_dir(&bases)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| {
+                    let n = e.file_name();
+                    let n = n.to_string_lossy();
+                    n.ends_with(".qcow2") && !n.ends_with("-init.qcow2")
+                })
+                .count() as u32
+        })
+        .unwrap_or(0);
+
+    // Saved = (clones sharing a base) × base physical size. Each extra clone
+    // on a base would otherwise have been a full copy of that base.
+    let mut saved_mb = 0u64;
+    if bases.is_dir() {
+        let refs = crate::core::qcow2_manager::referenced_bases(&avd_home);
+        for entry in std::fs::read_dir(&bases).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if !name.ends_with(".qcow2") || name.ends_with("-init.qcow2") {
+                continue;
+            }
+            let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            // Count AVD overlays backed by this base.
+            let users = std::fs::read_dir(&avd_home)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|e| {
+                    let ud = e.path().join("userdata-qemu.img.qcow2");
+                    crate::core::qcow2_manager::verify_chain(&ud)
+                        .map(|c| {
+                            c.iter().any(|l| {
+                                l.backing_file
+                                    .as_ref()
+                                    .map(|b| {
+                                        std::fs::canonicalize(b).unwrap_or_else(|_| b.into())
+                                            == canon
+                                    })
+                                    .unwrap_or(false)
+                            })
+                        })
+                        .unwrap_or(false)
+                })
+                .count();
+            let _ = refs;
+            if users > 1 {
+                let base_mb =
+                    std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) / (1024 * 1024);
+                saved_mb += base_mb * (users as u64 - 1);
+            }
+        }
+    }
+
+    Ok(StorageStats {
+        avd_total_mb: dir_mb(&avd_home),
+        base_images_mb: dir_mb(&bases),
+        base_count,
+        saved_mb,
+    })
 }
 
 /// Raw AVD config.ini of an instance (Advanced section in the UI).

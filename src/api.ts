@@ -90,6 +90,17 @@ export const deleteDevice = (id: string, deleteAvd: boolean) =>
   invoke<void>("delete_device", { id, deleteAvd });
 export const cloneDevice = (id: string, newName: string) =>
   invoke<Instance>("clone_device", { id, newName });
+export const cloneDeviceBulk = (id: string, newName: string, count: number) =>
+  invoke<Instance[]>("clone_device_bulk", { id, newName, count });
+
+export interface StorageStats {
+  avd_total_mb: number;
+  base_images_mb: number;
+  base_count: number;
+  saved_mb: number;
+}
+export const getStorageStats = () => invoke<StorageStats>("get_storage_stats");
+
 export const getAvdConfig = (id: string) =>
   invoke<Record<string, string>>("get_avd_config", { id });
 

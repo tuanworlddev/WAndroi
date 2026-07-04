@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useApp } from "../store";
 import type { Instance } from "../types";
 import {
@@ -6,12 +6,14 @@ import {
   stopInstance,
   forceStopInstance,
   deleteDevice,
-  cloneDevice,
+  cloneDeviceBulk,
+  getStorageStats,
   getHostResources,
   setGpsLocation,
   openCamera,
   errorMessage,
   notify,
+  type StorageStats,
 } from "../api";
 import {
   Camera,
@@ -45,6 +47,7 @@ function InstanceRow({
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [cloneName, setCloneName] = useState<string | null>(null);
+  const [cloneCount, setCloneCount] = useState(1);
   const [gps, setGps] = useState({ lat: "21.0285", lng: "105.8542" });
   const selectInstance = useApp((s) => s.selectInstance);
   const setPage = useApp((s) => s.setPage);
@@ -254,17 +257,43 @@ function InstanceRow({
             ) : (
               <span className="flex items-center gap-1.5">
                 <input
-                  className="rounded border border-gray-200 bg-white px-2 py-1 dark:border-gray-700 dark:bg-gray-900"
+                  className="w-40 rounded border border-gray-200 bg-white px-2 py-1 dark:border-gray-700 dark:bg-gray-900"
                   value={cloneName}
                   onChange={(e) => setCloneName(e.target.value)}
+                  placeholder="Clone name"
                 />
+                <span className="flex items-center gap-1 text-gray-400">
+                  ×
+                  <input
+                    type="number"
+                    min={1}
+                    max={40}
+                    className="w-14 rounded border border-gray-200 bg-white px-2 py-1 dark:border-gray-700 dark:bg-gray-900"
+                    value={cloneCount}
+                    onChange={(e) =>
+                      setCloneCount(
+                        Math.max(1, Math.min(40, Number(e.target.value) || 1)),
+                      )
+                    }
+                    title="Number of copy-on-write clones (share one base — cheap)"
+                  />
+                </span>
                 <Button
                   variant="primary"
                   onClick={() =>
                     act(async () => {
-                      await cloneDevice(inst.id, cloneName.trim());
+                      const made = await cloneDeviceBulk(
+                        inst.id,
+                        cloneName.trim(),
+                        cloneCount,
+                      );
                       setCloneName(null);
-                    }, `Cloned "${inst.name}" → "${cloneName.trim()}"`)
+                      setCloneCount(1);
+                      notify(
+                        "success",
+                        `Created ${made.length} copy-on-write clone${made.length > 1 ? "s" : ""} of "${inst.name}"`,
+                      );
+                    })
                   }
                   disabled={
                     busy || !cloneName.trim() || cloneName.trim().length > 40
@@ -274,12 +303,19 @@ function InstanceRow({
                       ? "Enter a name for the clone"
                       : cloneName.trim().length > 40
                         ? "Keep the name under 40 characters"
-                        : undefined
+                        : cloneCount > 1
+                          ? `Creates "${cloneName.trim()} 1…${cloneCount}"`
+                          : undefined
                   }
                 >
-                  OK
+                  Clone
                 </Button>
-                <Button onClick={() => setCloneName(null)}>
+                <Button
+                  onClick={() => {
+                    setCloneName(null);
+                    setCloneCount(1);
+                  }}
+                >
                   <X className="size-3.5" />
                 </Button>
               </span>
@@ -338,6 +374,15 @@ export default function Instances() {
   const [showCreate, setShowCreate] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [storage, setStorage] = useState<StorageStats | null>(null);
+
+  const refreshStorage = () =>
+    getStorageStats()
+      .then(setStorage)
+      .catch(() => {});
+  useEffect(() => {
+    refreshStorage();
+  }, [instances.length]);
 
   const selectedInstances = instances.filter((i) => selected.has(i.id));
   const allSelected =
@@ -407,7 +452,21 @@ export default function Instances() {
   return (
     <div className="mx-auto max-w-5xl space-y-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold">Instances</h1>
+        <div className="flex items-baseline gap-3">
+          <h1 className="text-lg font-semibold">Instances</h1>
+          {storage && storage.saved_mb > 0 && (
+            <span
+              className="text-xs text-emerald-600"
+              title={`${storage.base_count} shared copy-on-write base image(s); each extra clone reuses a base instead of copying it`}
+            >
+              Copy-on-write saved{" "}
+              {storage.saved_mb >= 1024
+                ? `${(storage.saved_mb / 1024).toFixed(1)} GB`
+                : `${storage.saved_mb} MB`}{" "}
+              of disk
+            </span>
+          )}
+        </div>
         <div className="flex gap-2">
           {selected.size > 0 && (
             <>

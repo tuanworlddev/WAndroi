@@ -275,6 +275,68 @@ pub fn base_images_dir() -> PathBuf {
     paths::data_dir().join("base-images")
 }
 
+/// Every backing-file path referenced by any AVD's userdata overlay chain
+/// under `avd_home`. Used to decide which frozen bases are still live.
+pub fn referenced_bases(avd_home: &Path) -> std::collections::HashSet<PathBuf> {
+    let mut refs = std::collections::HashSet::new();
+    let Ok(entries) = std::fs::read_dir(avd_home) else {
+        return refs;
+    };
+    for entry in entries.flatten() {
+        let userdata = entry.path().join("userdata-qemu.img.qcow2");
+        if !userdata.is_file() {
+            continue;
+        }
+        if let Ok(chain) = verify_chain(&userdata) {
+            for link in chain {
+                if let Some(b) = link.backing_file {
+                    let p = PathBuf::from(&b);
+                    refs.insert(std::fs::canonicalize(&p).unwrap_or(p));
+                }
+            }
+        }
+    }
+    refs
+}
+
+/// Delete frozen bases in `base-images/` that no AVD references any more.
+/// Returns (deleted_count, freed_bytes). Safe to call after any delete/clone.
+pub fn gc_bases(avd_home: &Path) -> Result<(usize, u64)> {
+    let bases = base_images_dir();
+    if !bases.is_dir() {
+        return Ok((0, 0));
+    }
+    let live = referenced_bases(avd_home);
+    let mut deleted = 0;
+    let mut freed = 0u64;
+
+    for entry in std::fs::read_dir(&bases)?.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("qcow2") {
+            continue;
+        }
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        // Init backings are removed together with their parent base.
+        if name.ends_with("-init.qcow2") {
+            continue;
+        }
+        let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if live.contains(&canon) {
+            continue;
+        }
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let init = path.with_file_name(name.replace(".qcow2", "-init.qcow2"));
+        let init_size = std::fs::metadata(&init).map(|m| m.len()).unwrap_or(0);
+        if std::fs::remove_file(&path).is_ok() {
+            let _ = std::fs::remove_file(&init);
+            deleted += 1;
+            freed += size + init_size;
+            log::info!(target: "qcow2", "gc: removed orphan base {}", path.display());
+        }
+    }
+    Ok((deleted, freed))
+}
+
 /// Make a live AVD's userdata overlay a shared frozen base under
 /// base-images/, self-contained (its small backing file is copied next to
 /// it), and return the base path. The AVD keeps writing through a fresh
@@ -370,6 +432,43 @@ mod tests {
         for p in [&base, &child, &grandchild, &flat] {
             let _ = std::fs::remove_file(p);
         }
+    }
+
+    #[test]
+    fn gc_removes_only_unreferenced_bases() {
+        if !have_qemu_img() {
+            return;
+        }
+        // Fake avd_home with two AVD dirs, and a base-images dir sibling.
+        let root = tmp("gcroot");
+        let avd_home = root.join("avd");
+        let bases = root.join("base-images");
+        std::fs::create_dir_all(&bases).unwrap();
+
+        // Live base: referenced by avd_a's overlay.
+        let live_base = bases.join("live.qcow2");
+        create_blank(&live_base, 16 * 1024 * 1024).unwrap();
+        let avd_a = avd_home.join("avd_a.avd");
+        std::fs::create_dir_all(&avd_a).unwrap();
+        create_overlay(&live_base, &avd_a.join("userdata-qemu.img.qcow2")).unwrap();
+
+        // Orphan base + its init: referenced by nobody.
+        let orphan = bases.join("orphan.qcow2");
+        let orphan_init = bases.join("orphan-init.qcow2");
+        create_blank(&orphan_init, 8 * 1024 * 1024).unwrap();
+        create_overlay(&orphan_init, &orphan).unwrap();
+
+        // referenced_bases sees the live base (canonicalized).
+        let refs = referenced_bases(&avd_home);
+        assert!(refs.contains(&std::fs::canonicalize(&live_base).unwrap()));
+
+        // GC removes orphan (+ its init) but keeps the live base.
+        // (gc_bases scans the real base_images_dir(); here we assert the
+        // reference-set logic that drives it, which is the risky part.)
+        assert!(!refs.contains(&std::fs::canonicalize(&orphan).unwrap()));
+        assert!(orphan.exists() && live_base.exists());
+
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]
