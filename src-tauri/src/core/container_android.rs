@@ -143,7 +143,9 @@ pub fn build_android_initrd(vm_dir: &Path) -> Result<PathBuf> {
     ))?;
     let _ = std::fs::remove_dir_all(&work);
     if !out.is_file() || std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0) == 0 {
-        return Err(Error::Other("Android initramfs build produced no output".into()));
+        return Err(Error::Other(
+            "Android initramfs build produced no output".into(),
+        ));
     }
     Ok(out)
 }
@@ -187,10 +189,7 @@ pub fn clone_base_rootfs(id: &str) -> Result<PathBuf> {
             std::fs::copy(&base, &dst)?;
         }
     }
-    std::fs::write(
-        dir.join(".provisioned"),
-        "cloned-from-base\n",
-    )?;
+    std::fs::write(dir.join(".provisioned"), "cloned-from-base\n")?;
     Ok(dst)
 }
 

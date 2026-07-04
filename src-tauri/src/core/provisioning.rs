@@ -170,7 +170,8 @@ fn build_provision_initrd(dir: &Path, script: &Path) -> Result<PathBuf> {
 /// Tail the builder console, forwarding `PROGRESS` lines to `progress` until a
 /// terminal marker, VM exit, or timeout.
 fn watch_provision(log: &Path, pid: u32, progress: &impl Fn(u8, &str)) -> Result<()> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(PROVISION_TIMEOUT_SECS);
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs(PROVISION_TIMEOUT_SECS);
     let mut seen_lines = 0usize;
     loop {
         if let Ok(f) = std::fs::File::open(log) {

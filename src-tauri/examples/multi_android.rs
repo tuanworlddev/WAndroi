@@ -78,9 +78,7 @@ fn main() {
     print!("stopping … ");
     for id in &ids {
         container_android::stop(id);
-        let _ = std::fs::remove_dir_all(
-            wandroid_lib::core_api::microvm::microvm_dir().join(id),
-        );
+        let _ = std::fs::remove_dir_all(wandroid_lib::core_api::microvm::microvm_dir().join(id));
     }
     println!("done");
     std::process::exit(if ok == n { 0 } else { 1 });

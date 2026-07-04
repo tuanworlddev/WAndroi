@@ -13,7 +13,10 @@ fn main() {
     match provisioning::provision_microvm_rootfs(&dir, |pct, msg| {
         println!("[{:>3}%] +{:>4}s  {msg}", pct, t0.elapsed().as_secs());
     }) {
-        Ok(img) => println!("OK provisioned in {:.0}s → {img:?}", t0.elapsed().as_secs_f32()),
+        Ok(img) => println!(
+            "OK provisioned in {:.0}s → {img:?}",
+            t0.elapsed().as_secs_f32()
+        ),
         Err(e) => {
             eprintln!("FAILED after {:.0}s: {e}", t0.elapsed().as_secs_f32());
             std::process::exit(1);

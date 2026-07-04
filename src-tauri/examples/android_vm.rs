@@ -14,8 +14,14 @@ use wandroid_lib::core_api::{container_android, microvm, paths};
 const ID: &str = "e2e";
 
 fn main() {
-    println!("android_kernel_available = {}", microvm::android_kernel_available());
-    println!("provisioned_rootfs       = {:?}", container_android::provisioned_rootfs(ID));
+    println!(
+        "android_kernel_available = {}",
+        microvm::android_kernel_available()
+    );
+    println!(
+        "provisioned_rootfs       = {:?}",
+        container_android::provisioned_rootfs(ID)
+    );
 
     let t0 = Instant::now();
     println!("booting real Android in a microVM via container_android::start(\"{ID}\") …");
@@ -48,9 +54,18 @@ fn main() {
             .to_string()
         };
         println!("PROOF over adb ({ep}):");
-        println!("  ro.build.version.release = {}", prop("ro.build.version.release"));
-        println!("  ro.build.version.sdk     = {}", prop("ro.build.version.sdk"));
-        println!("  sys.boot_completed       = {}", prop("sys.boot_completed"));
+        println!(
+            "  ro.build.version.release = {}",
+            prop("ro.build.version.release")
+        );
+        println!(
+            "  ro.build.version.sdk     = {}",
+            prop("ro.build.version.sdk")
+        );
+        println!(
+            "  sys.boot_completed       = {}",
+            prop("sys.boot_completed")
+        );
         println!("  ro.build.flavor          = {}", prop("ro.build.flavor"));
         let uname = String::from_utf8_lossy(
             &std::process::Command::new(&adb)
@@ -65,7 +80,10 @@ fn main() {
     }
 
     if std::env::args().any(|a| a == "--keep") {
-        println!("--keep: leaving the Android VM running ({:?})", vm.adb_endpoint);
+        println!(
+            "--keep: leaving the Android VM running ({:?})",
+            vm.adb_endpoint
+        );
     } else {
         container_android::stop(ID);
         println!("stopped VM {ID}");
