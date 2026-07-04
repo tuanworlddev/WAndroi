@@ -79,13 +79,16 @@ fi
 for d in proc sys dev; do mount --bind /$d /mnt/$d; done
 PKGVER=$(ls /mnt/lib/modules | head -1)
 
-# 3. Build binder + ashmem out-of-tree in the chroot (gcc works here).
+# 3. Build binder out-of-tree in the chroot. GCC_EXEC_PREFIX is REQUIRED:
+#    gcc can't locate cc1 on its own here (/proc/self/exe resolves to busybox),
+#    so it spawns a bare "cc1" and fails with ENOENT. Setting the prefix fixes
+#    it (verified: binder_linux.ko builds). Kernel 6.12 dropped ashmem (Waydroid
+#    uses memfd), so only binder is needed.
 chroot /mnt /bin/sh -eux <<CHROOT
+export GCC_EXEC_PREFIX=/usr/lib/gcc/
 [ -d /am ] || git clone --depth 1 https://github.com/choff/anbox-modules /am
 cd /am/binder && make -C /lib/modules/$PKGVER/build M=/am/binder modules
-cd /am/ashmem && make -C /lib/modules/$PKGVER/build M=/am/ashmem modules
 install -Dm644 /am/binder/binder_linux.ko /lib/modules/$PKGVER/kernel/drivers/android/binder_linux.ko
-install -Dm644 /am/ashmem/ashmem_linux.ko /lib/modules/$PKGVER/kernel/drivers/staging/ashmem_linux.ko
 depmod -a $PKGVER
 CHROOT
 
