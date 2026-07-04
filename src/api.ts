@@ -3,8 +3,10 @@ import type {
   Instance,
   InstalledApp,
   OperationRecord,
+  ProxyConfig,
   RemoteFile,
   SdkStatus,
+  SyncGroup,
   SystemImage,
 } from "./types";
 import { useApp } from "./store";
@@ -218,6 +220,25 @@ export const microvmProvisionBase = () => invoke<void>("microvm_provision_base")
 /** Create a lightweight (microVM/Waydroid) instance from the provisioned base. */
 export const createMicrovmInstance = (name: string) =>
   invoke<Instance>("create_microvm_instance", { name });
+
+// ---- multi-instance input sync ----
+export const createSyncGroup = (masterId: string, slaveIds: string[]) =>
+  invoke<SyncGroup>("create_sync_group", { masterId, slaveIds });
+export const updateSyncDelay = (groupId: string, minSec: number, maxSec: number) =>
+  invoke<SyncGroup>("update_sync_delay", { groupId, minSec, maxSec });
+export const setSyncActive = (groupId: string, active: boolean) =>
+  invoke<SyncGroup>("set_sync_active", { groupId, active });
+export const getSyncGroups = () => invoke<SyncGroup[]>("get_sync_groups");
+export const removeSyncGroup = (groupId: string) =>
+  invoke<void>("remove_sync_group", { groupId });
+export const syncMachineCount = (masterId: string) =>
+  invoke<number>("sync_machine_count", { masterId });
+
+// ---- per-instance proxy ----
+export const setInstanceProxy = (instanceId: string, proxy: ProxyConfig | null) =>
+  invoke<void>("set_instance_proxy", { instanceId, proxy });
+export const getInstanceProxy = (instanceId: string) =>
+  invoke<ProxyConfig | null>("get_instance_proxy", { instanceId });
 
 // ---- Embedded display / scrcpy streaming (V1.1) ----
 

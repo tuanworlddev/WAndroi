@@ -32,6 +32,21 @@ export interface Component {
   path: string;
 }
 
+export interface SyncGroup {
+  id: string;
+  master_id: string;
+  slave_ids: string[];
+  active: boolean;
+  delay_range: [number, number] | null;
+}
+
+export interface ProxyConfig {
+  host: string;
+  port: number;
+  username?: string | null;
+  password?: string | null;
+}
+
 /** Status of the internal (bundled) SDK — no external SDK is ever used. */
 export interface SdkStatus {
   sdk_root: string;
@@ -101,6 +116,7 @@ export type Page =
   | "apps"
   | "files"
   | "gamepad"
+  | "sync"
   | "density"
   | "settings"
   | "logs";

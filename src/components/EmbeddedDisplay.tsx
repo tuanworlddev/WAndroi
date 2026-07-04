@@ -6,6 +6,7 @@ import {
   sendKey,
   sendText,
   sendDeviceControl,
+  syncMachineCount,
   errorMessage,
   notify,
   type StreamPacket,
@@ -80,6 +81,22 @@ export default function EmbeddedDisplay({
   const [state, setState] = useState<DisplayState>({ phase: "connecting" });
   const [videoSize, setVideoSize] = useState({ w: 0, h: 0 });
   const [fps, setFps] = useState(0);
+  const [syncCount, setSyncCount] = useState(0);
+
+  // Poll whether this instance is an active sync master (for the indicator).
+  useEffect(() => {
+    let alive = true;
+    const tick = () =>
+      syncMachineCount(instanceId)
+        .then((n) => alive && setSyncCount(n))
+        .catch(() => {});
+    tick();
+    const t = setInterval(tick, 2000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [instanceId]);
 
   // Decode pipeline state kept in refs (not React state — 60 Hz churn).
   const decoderRef = useRef<VideoDecoder | null>(null);
@@ -287,6 +304,11 @@ export default function EmbeddedDisplay({
             <span className="shrink-0 text-[10px] text-gray-500">
               {state.phase === "streaming" ? `${fps} fps` : ""}
             </span>
+            {syncCount > 0 && (
+              <span className="flex shrink-0 items-center gap-1 rounded bg-emerald-600/90 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                SYNC: {syncCount} machines
+              </span>
+            )}
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
             <Button
