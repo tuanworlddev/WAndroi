@@ -34,6 +34,7 @@ import StatusDot from "../components/StatusDot";
 import CreateDeviceModal from "../components/CreateDeviceModal";
 import LightweightModal from "../components/LightweightModal";
 import ProxyEditor from "../components/ProxyEditor";
+import ConfirmModal from "../components/ConfirmModal";
 import ScreenTools from "../components/ScreenTools";
 
 function InstanceRow({
@@ -348,37 +349,40 @@ function InstanceRow({
                 Force stop
               </Button>
             )}
-            {!confirmDelete ? (
-              <Button
-                variant="danger"
-                onClick={() => setConfirmDelete(true)}
-                disabled={busy}
-              >
-                <span className="flex items-center gap-1">
-                  <Trash2 className="size-3.5" /> Delete
-                </span>
-              </Button>
-            ) : (
-              <span className="flex items-center gap-1.5">
-                <span className="text-red-500">Delete device + AVD files?</span>
-                <Button
-                  variant="danger"
-                  onClick={() =>
-                    act(
-                      () => deleteDevice(inst.id, true),
-                      `Deleted "${inst.name}"`,
-                    )
-                  }
-                  disabled={busy}
-                >
-                  Yes, delete
-                </Button>
-                <Button onClick={() => setConfirmDelete(false)}>Cancel</Button>
+            <Button
+              variant="danger"
+              onClick={() => setConfirmDelete(true)}
+              disabled={busy}
+            >
+              <span className="flex items-center gap-1">
+                <Trash2 className="size-3.5" /> Delete
               </span>
-            )}
+            </Button>
           </div>
           <ProxyEditor instanceId={inst.id} />
         </div>
+      )}
+      {confirmDelete && (
+        <ConfirmModal
+          title="Delete device?"
+          danger
+          confirmLabel="Delete"
+          busy={busy}
+          message={
+            <>
+              Delete <b>{inst.name}</b> and its{" "}
+              {inst.engine_type === "microvm" ? "microVM rootfs" : "AVD files"}?
+              This can't be undone.
+            </>
+          }
+          onConfirm={() =>
+            act(async () => {
+              await deleteDevice(inst.id, true);
+              setConfirmDelete(false);
+            }, `Deleted "${inst.name}"`)
+          }
+          onClose={() => setConfirmDelete(false)}
+        />
       )}
     </li>
   );
@@ -388,6 +392,7 @@ export default function Instances() {
   const { instances, sdkStatus } = useApp();
   const [showCreate, setShowCreate] = useState(false);
   const [showLightweight, setShowLightweight] = useState(false);
+  const [showDeleteAll, setShowDeleteAll] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
   const [storage, setStorage] = useState<StorageStats | null>(null);
@@ -403,6 +408,29 @@ export default function Instances() {
   const selectedInstances = instances.filter((i) => selected.has(i.id));
   const allSelected =
     instances.length > 0 && instances.every((i) => selected.has(i.id));
+  // Only offer bulk Start/Stop when the selection actually has something to
+  // start (stopped/error) or stop (running/booting).
+  const startableCount = selectedInstances.filter(
+    (i) => i.status === "stopped" || i.status === "error",
+  ).length;
+  const stoppableCount = selectedInstances.filter(
+    (i) => i.status === "running" || i.status === "booting",
+  ).length;
+
+  const deleteAll = async () => {
+    setBulkBusy(true);
+    for (const inst of instances) {
+      try {
+        await deleteDevice(inst.id, true);
+      } catch (e) {
+        notify("error", `${inst.name}: ${errorMessage(e)}`);
+      }
+    }
+    setBulkBusy(false);
+    setSelected(new Set());
+    setShowDeleteAll(false);
+    notify("success", "Deleted all devices");
+  };
 
   const toggle = (id: string) =>
     setSelected((prev) => {
@@ -484,23 +512,35 @@ export default function Instances() {
           )}
         </div>
         <div className="flex gap-2">
-          {selected.size > 0 && (
-            <>
-              <Button onClick={bulkStart} disabled={bulkBusy}>
-                {bulkBusy ? (
-                  <Spinner />
-                ) : (
-                  <span className="flex items-center gap-1.5">
-                    <Play className="size-3.5" /> Start ({selected.size})
-                  </span>
-                )}
-              </Button>
-              <Button onClick={bulkStop} disabled={bulkBusy}>
+          {startableCount > 0 && (
+            <Button onClick={bulkStart} disabled={bulkBusy}>
+              {bulkBusy ? (
+                <Spinner />
+              ) : (
                 <span className="flex items-center gap-1.5">
-                  <Square className="size-3.5" /> Stop ({selected.size})
+                  <Play className="size-3.5" /> Start ({startableCount})
                 </span>
-              </Button>
-            </>
+              )}
+            </Button>
+          )}
+          {stoppableCount > 0 && (
+            <Button onClick={bulkStop} disabled={bulkBusy}>
+              <span className="flex items-center gap-1.5">
+                <Square className="size-3.5" /> Stop ({stoppableCount})
+              </span>
+            </Button>
+          )}
+          {instances.length > 0 && (
+            <Button
+              variant="danger"
+              onClick={() => setShowDeleteAll(true)}
+              disabled={bulkBusy}
+              title="Delete every device"
+            >
+              <span className="flex items-center gap-1.5">
+                <Trash2 className="size-3.5" /> Delete all
+              </span>
+            </Button>
           )}
           <Button
             onClick={() => setShowLightweight(true)}
@@ -571,6 +611,22 @@ export default function Instances() {
       {showCreate && <CreateDeviceModal onClose={() => setShowCreate(false)} />}
       {showLightweight && (
         <LightweightModal onClose={() => setShowLightweight(false)} />
+      )}
+      {showDeleteAll && (
+        <ConfirmModal
+          title="Delete all devices?"
+          danger
+          confirmLabel={`Delete all (${instances.length})`}
+          busy={bulkBusy}
+          message={
+            <>
+              This permanently deletes <b>all {instances.length}</b> devices and
+              their files (AVDs / microVM rootfs). This can't be undone.
+            </>
+          }
+          onConfirm={deleteAll}
+          onClose={() => setShowDeleteAll(false)}
+        />
       )}
     </div>
   );
