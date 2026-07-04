@@ -78,19 +78,22 @@ export default function Display() {
           <EmbeddedDisplay key={soloInstance.id} instanceId={soloInstance.id} />
         </div>
       ) : (
-        <div
-          className={`grid min-h-0 flex-1 auto-rows-fr gap-3 overflow-y-auto ${gridCols}`}
-        >
-          {running.map((inst) => (
-            <div key={inst.id} className="min-h-[420px]">
-              <EmbeddedDisplay
-                instanceId={inst.id}
-                title={inst.name}
-                compact
-                onExpand={() => setSolo(inst.id)}
-              />
-            </div>
-          ))}
+        // Container scrolls; grid rows are a FIXED height so extra rows flow
+        // below (and scroll) instead of being squeezed by auto-rows-fr, which
+        // caused rows to overlap once they exceeded the viewport.
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className={`grid auto-rows-[480px] gap-3 pb-2 ${gridCols}`}>
+            {running.map((inst) => (
+              <div key={inst.id} className="h-[480px]">
+                <EmbeddedDisplay
+                  instanceId={inst.id}
+                  title={inst.name}
+                  compact
+                  onExpand={() => setSolo(inst.id)}
+                />
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

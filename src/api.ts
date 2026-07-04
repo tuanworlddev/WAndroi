@@ -212,12 +212,17 @@ function parseStreamPacket(data: ArrayBuffer): StreamPacket {
 export async function startScreenStream(
   instanceId: string,
   onPacket: (packet: StreamPacket) => void,
+  lowPower = false,
 ): Promise<string> {
   const channel = new Channel<ArrayBuffer>();
   channel.onmessage = (data) => {
     if (data instanceof ArrayBuffer) onPacket(parseStreamPacket(data));
   };
-  return invoke<string>("start_screen_stream", { instanceId, channel });
+  return invoke<string>("start_screen_stream", {
+    instanceId,
+    channel,
+    lowPower,
+  });
 }
 
 /** Pass the scid from startScreenStream so a stale unmount can never kill a

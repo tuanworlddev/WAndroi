@@ -194,7 +194,7 @@ export default function EmbeddedDisplay({
 
     let scid: string | undefined;
     let unmounted = false;
-    startScreenStream(instanceId, handlePacket)
+    startScreenStream(instanceId, handlePacket, compact)
       .then((id) => {
         scid = id;
         if (unmounted) stopScreenStream(instanceId, id).catch(() => {});
@@ -207,7 +207,7 @@ export default function EmbeddedDisplay({
       if (decoder.state !== "closed") decoder.close();
       decoderRef.current = null;
     };
-  }, [instanceId, drawFrame, handlePacket]);
+  }, [instanceId, drawFrame, handlePacket, compact]);
 
   // ---- Input: pointer → touch ----
   const videoCoords = (

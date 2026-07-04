@@ -39,6 +39,7 @@ pub async fn start_screen_stream(
     app: AppHandle,
     instance_id: String,
     channel: Channel<InvokeResponseBody>,
+    low_power: Option<bool>,
 ) -> Result<String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
@@ -54,40 +55,49 @@ pub async fn start_screen_stream(
         set_clipboard_sync_enabled(enabled);
         clipboard_sync::ensure_monitor(clipboard_enabled().clone());
 
-        let handle = scrcpy_video::start_stream(
-            &instance_id,
-            &serial,
-            &StreamOptions::default(),
-            move |event| {
-                let message = match event {
-                    StreamEvent::Session { width, height } => {
-                        let mut payload = Vec::with_capacity(8);
-                        payload.extend_from_slice(&width.to_le_bytes());
-                        payload.extend_from_slice(&height.to_le_bytes());
-                        Some(packet(0, 0, 0, &payload))
-                    }
-                    StreamEvent::Config { data } => Some(packet(1, 0, 0, &data)),
-                    StreamEvent::Frame {
-                        pts_us,
-                        keyframe,
-                        data,
-                    } => Some(packet(2, u8::from(keyframe), pts_us, &data)),
-                    StreamEvent::DeviceClipboard { text } => {
-                        if clipboard_enabled().load(Ordering::Relaxed) {
-                            clipboard_sync::on_device_clipboard(&text);
-                        }
-                        None
-                    }
-                    StreamEvent::Closed { reason } => {
-                        log::info!(target: "scrcpy", "stream closed: {reason}");
-                        Some(packet(3, 0, 0, reason.as_bytes()))
-                    }
-                };
-                if let Some(bytes) = message {
-                    let _ = channel.send(InvokeResponseBody::Raw(bytes));
+        // Grid tiles are small and many; a lighter encode (720p/30 fps/4 Mbps)
+        // cuts the per-emulator H.264 encode load, which is a major cause of
+        // guest ANRs ("Launcher isn't responding") when several instances
+        // stream at once. Solo view uses full quality.
+        let options = if low_power.unwrap_or(false) {
+            StreamOptions {
+                max_size: 720,
+                bit_rate: 4_000_000,
+                max_fps: 30,
+            }
+        } else {
+            StreamOptions::default()
+        };
+
+        let handle = scrcpy_video::start_stream(&instance_id, &serial, &options, move |event| {
+            let message = match event {
+                StreamEvent::Session { width, height } => {
+                    let mut payload = Vec::with_capacity(8);
+                    payload.extend_from_slice(&width.to_le_bytes());
+                    payload.extend_from_slice(&height.to_le_bytes());
+                    Some(packet(0, 0, 0, &payload))
                 }
-            },
-        )?;
+                StreamEvent::Config { data } => Some(packet(1, 0, 0, &data)),
+                StreamEvent::Frame {
+                    pts_us,
+                    keyframe,
+                    data,
+                } => Some(packet(2, u8::from(keyframe), pts_us, &data)),
+                StreamEvent::DeviceClipboard { text } => {
+                    if clipboard_enabled().load(Ordering::Relaxed) {
+                        clipboard_sync::on_device_clipboard(&text);
+                    }
+                    None
+                }
+                StreamEvent::Closed { reason } => {
+                    log::info!(target: "scrcpy", "stream closed: {reason}");
+                    Some(packet(3, 0, 0, reason.as_bytes()))
+                }
+            };
+            if let Some(bytes) = message {
+                let _ = channel.send(InvokeResponseBody::Raw(bytes));
+            }
+        })?;
         Ok(handle.scid().to_string())
     })
     .await
