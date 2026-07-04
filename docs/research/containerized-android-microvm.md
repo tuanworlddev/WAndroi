@@ -29,11 +29,48 @@ microVM **boots in ~1.8 s**, gets a **NAT IP (192.168.64.x) with internet**,
 costs **~177–253 MB host RAM**. 44 unit tests, 0 clippy warnings.
 
 Not yet shipped (the honest Android-layer gap): a guest **rootfs with
-Waydroid + an Android image**. The bundled guest is Alpine (proves the VM +
-network + adb bridge); Waydroid needs a glibc distro (Debian/Ubuntu) with LXC
-and a binder/ashmem-capable kernel, plus `waydroid init` downloading the
-Android image at runtime. That rootfs build/packaging is the remaining
-v2.0 work — the entire host side that consumes it is in place.
+Waydroid + an Android image**. The remaining pipeline is captured in
+`resources/vz/build-android-guest.sh` (executable spec) and was driven far
+enough to map every gate precisely — but it is a multi-hour, multi-step
+build, not a one-shot, and it is **not yet verified end-to-end**.
+
+### Android-layer gates — measured progress and remaining work
+
+Driven live inside a builder microVM (~9 boot cycles). What CLEARED:
+
+- ✅ **Networking + apk** work in the guest (repos reachable, packages install).
+- ✅ **The binder gate is real and addressable**: the bundled Alpine virt
+  kernel has no binder/ashmem/binderfs and no `CONFIG_ANDROID` (probed live).
+  But installing the matching `linux-virt` + `linux-virt-dev` packages gives
+  a kernel whose **headers build dir is present** (6.12.94-0-virt), and
+  compilation of the out-of-tree `anbox-modules` binder starts (CC runs) —
+  so binder is buildable in principle for this kernel line.
+
+What is STILL BLOCKING (each is an ordinary build issue, not an architectural
+wall — but they chain, and every fix needs a 2–6 min VM boot to test):
+
+1. **Toolchain needs a real on-disk rootfs.** `gcc`/`cc1` do not execute from
+   the minirootfs-in-tmpfs (verified: `cc1` exists at the right path but
+   `posix_spawnp` fails; `gcc --version` is empty). The build must run in a
+   chroot on a persistent ext4 disk.
+2. **ext4 module dependency chain.** Formatting/mounting that disk needs
+   `ext4.ko`, which silently fails to register unless the crypto framework
+   (`crypto_algapi`, `crc32c`, `libcrc32c`), `crc16`, `mbcache` and `jbd2`
+   are loaded first, in order. `build-android-guest.sh` now loads the full
+   chain; not yet re-verified.
+3. After those: binder/ashmem `.ko` install + `depmod`, Waydroid install,
+   `waydroid init` (downloads a ~1 GB Android image), `waydroid container
+   start` (Android boot in the container), adb-over-TCP exposure, and
+   software-GPU config. All scripted; none yet run to completion.
+
+**Honest assessment:** getting Android booting inside the microVM is a
+multi-day / CI-grade effort (build a binder-enabled kernel or a stable
+DKMS build, assemble a Waydroid rootfs, wire the Android image download),
+not a single interactive session. The microVM engine, networking, disk, the
+adb-over-TCP bridge, and the full provisioning script are done and in the
+tree; the Android userspace on top is the remaining build project. The app
+does not claim Android-in-VM works — Density Lab runs Linux microVMs and
+says so.
 
 ## TL;DR / recommendation
 

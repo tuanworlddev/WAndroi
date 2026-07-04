@@ -8,3 +8,7 @@ src-tauri/resources/vz/wandroid-vz
 src-tauri/resources/vz/guest-kernel
 src-tauri/resources/vz/guest-initramfs.gz
 src-tauri/resources/vz/wandroid-vz
+src-tauri/resources/vz/android-rootfs.img
+src-tauri/resources/vz/android-initramfs.gz
+src-tauri/resources/vz/builder.gz
+src-tauri/resources/vz/build.log
