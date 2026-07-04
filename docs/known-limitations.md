@@ -38,6 +38,26 @@ emulator). Current limitations:
 - Screen recording uses the ADB path: no audio, max ~3 min.
 - Google Play sign-in is manual (inside the emulator), like a real phone.
 
+## Multi-instance sync
+
+- Slaves are driven via the **ADB input path** (`input tap/swipe/keyevent/
+  text`), not the raw scrcpy control socket — so a slave needn't be
+  streaming, but replay is at the gesture level (a drag becomes a
+  start→end swipe), not a pixel-perfect event stream.
+- ADB input adds ~100–300 ms latency; the optional per-slave delay adds
+  more on purpose. Fine for multi-account automation, not frame-perfect
+  co-op.
+- The master must be running for its input to originate; offline slaves are
+  simply skipped.
+
+## Per-instance proxy
+
+- Sets Android's **global `http_proxy`** via adb. This has **no built-in
+  authentication** — a proxy needing a username/password may not work
+  without an in-guest proxy app; the UI warns when credentials are entered.
+- The proxy (including any password) is stored **unencrypted** in the local
+  SQLite DB. Don't use shared/production credentials.
+
 ## Both
 
 - The app targets arm64 Google Play / arm64 Waydroid images; x86 images are

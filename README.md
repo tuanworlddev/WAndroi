@@ -62,6 +62,14 @@ base image; each instance after is an instant copy-on-write clone).
 - **Game UX** — per-app key mapping (tap / swipe / hold, WASD preset,
   pick coordinates on a screenshot). ADB-routed input has 100–300 ms
   latency: fine for casual games, not competitive play.
+- **Multi-instance sync** — the **Sync** page: pick a *master* and its
+  *slaves*; the master's touches / keys / text are mirrored onto every
+  slave (across both engines), with an optional random per-slave delay
+  (0–2 s) so they don't look robotic. A "SYNC: N machines" badge shows on
+  the master's display when active.
+- **Per-instance proxy** — set a different HTTP proxy per instance (each
+  instance's *Advanced* panel): applied live via adb and reapplied on
+  start. Note: Android has no built-in proxy authentication.
 - **Polish** — dark mode, toasts, setup wizard, searchable JSON logs with
   export, command history.
 
