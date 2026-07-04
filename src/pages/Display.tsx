@@ -1,47 +1,96 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useApp } from "../store";
-import { Card, EmptyState } from "../components/ui";
-import InstanceSelector from "../components/InstanceSelector";
+import { Card, Button, EmptyState } from "../components/ui";
 import EmbeddedDisplay from "../components/EmbeddedDisplay";
 
 /**
- * Embedded device display (V1.1): the Android screen streamed straight into
- * WAndroid via the scrcpy protocol, with near-native input latency. The
- * native emulator window keeps running — closing this view never interrupts
- * the device ("detach" is simply navigating away).
+ * Embedded device displays (V1.1).
+ *
+ * Grid mode: every running instance streams in its own independent tile —
+ * each tile has its own header pane (status, Back/Home, expand, fullscreen)
+ * and its own stream lifecycle. Expanding a tile (⤢) switches to solo mode
+ * for that device; ← Grid returns. The native emulator windows keep running
+ * either way.
  */
 export default function Display() {
-  const { instances, selectedInstanceId } = useApp();
+  const { instances, selectedInstanceId, selectInstance } = useApp();
   const running = instances.filter((i) => i.status === "running");
-  const [instanceId, setInstanceId] = useState<string | null>(
+
+  // Arriving via an instance row's 📺 button opens that device solo.
+  const [solo, setSolo] = useState<string | null>(() =>
     running.some((i) => i.id === selectedInstanceId)
       ? selectedInstanceId
       : null,
   );
 
+  // Clear the one-shot navigation intent, and drop solo if the device stops.
+  useEffect(() => {
+    if (selectedInstanceId) selectInstance(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (solo && !running.some((i) => i.id === solo)) setSolo(null);
+  }, [running, solo]);
+
+  const soloInstance = running.find((i) => i.id === solo);
+
+  const gridCols =
+    running.length <= 1
+      ? "grid-cols-1"
+      : running.length <= 4
+        ? "grid-cols-2"
+        : "grid-cols-3";
+
   return (
-    <div className="mx-auto flex h-full max-w-6xl flex-col space-y-3">
+    <div className="mx-auto flex h-full max-w-7xl flex-col space-y-3">
       <div className="flex shrink-0 items-center justify-between">
-        <h1 className="text-lg font-semibold">Display</h1>
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-gray-400">
-            Input via scrcpy control (~5–15 ms)
-          </span>
-          <InstanceSelector value={instanceId} onChange={setInstanceId} />
+        <div className="flex items-center gap-3">
+          {soloInstance && (
+            <Button onClick={() => setSolo(null)} title="Back to the grid">
+              ← Grid
+            </Button>
+          )}
+          <h1 className="text-lg font-semibold">
+            {soloInstance ? soloInstance.name : "Display"}
+          </h1>
+          {!soloInstance && running.length > 0 && (
+            <span className="text-xs text-gray-400">
+              {running.length} device{running.length > 1 ? "s" : ""} streaming —
+              each tile is independent
+            </span>
+          )}
         </div>
+        <span className="text-xs text-gray-400">
+          Input via scrcpy control (~5–15 ms)
+        </span>
       </div>
 
-      {!instanceId ? (
+      {running.length === 0 ? (
         <Card>
           <EmptyState
             icon="📺"
             title="No running device"
-            hint="Start a device on the Instances page, then open its display here. The emulator's own window stays available — this embedded view mirrors it with low-latency input."
+            hint="Start one or more devices on the Instances page — every running device appears here as its own live tile."
           />
         </Card>
-      ) : (
+      ) : soloInstance ? (
         <div className="min-h-0 flex-1">
-          <EmbeddedDisplay key={instanceId} instanceId={instanceId} />
+          <EmbeddedDisplay key={soloInstance.id} instanceId={soloInstance.id} />
+        </div>
+      ) : (
+        <div
+          className={`grid min-h-0 flex-1 auto-rows-fr gap-3 overflow-y-auto ${gridCols}`}
+        >
+          {running.map((inst) => (
+            <div key={inst.id} className="min-h-[420px]">
+              <EmbeddedDisplay
+                instanceId={inst.id}
+                title={inst.name}
+                compact
+                onExpand={() => setSolo(inst.id)}
+              />
+            </div>
+          ))}
         </div>
       )}
     </div>

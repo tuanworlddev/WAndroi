@@ -168,6 +168,24 @@ pub fn stop_stream(instance_id: &str) {
     }
 }
 
+/// Stop only if the registered session still matches `scid` — lets a stale
+/// UI teardown arrive after a replacement stream started without killing it.
+pub fn stop_stream_if(instance_id: &str, scid: &str) {
+    let mut reg = registry().lock().unwrap();
+    if reg.get(instance_id).map(|h| h.scid.as_str()) == Some(scid) {
+        if let Some(handle) = reg.remove(instance_id) {
+            drop(reg);
+            handle.stop();
+        }
+    }
+}
+
+impl StreamHandle {
+    pub fn scid(&self) -> &str {
+        &self.scid
+    }
+}
+
 fn adb() -> Result<String> {
     let bin = paths::adb_bin();
     if !bin.is_file() {

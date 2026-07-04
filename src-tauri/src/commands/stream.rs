@@ -32,12 +32,14 @@ pub fn set_clipboard_sync_enabled(enabled: bool) {
     clipboard_enabled().store(enabled, Ordering::Relaxed);
 }
 
+/// Returns the session id (scid); pass it to `stop_screen_stream` so a stale
+/// stop cannot kill a newer session for the same instance.
 #[tauri::command]
 pub async fn start_screen_stream(
     app: AppHandle,
     instance_id: String,
     channel: Channel<InvokeResponseBody>,
-) -> Result<()> {
+) -> Result<String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let serial = state.serial_of(&instance_id)?;
@@ -52,7 +54,7 @@ pub async fn start_screen_stream(
         set_clipboard_sync_enabled(enabled);
         clipboard_sync::ensure_monitor(clipboard_enabled().clone());
 
-        scrcpy_video::start_stream(
+        let handle = scrcpy_video::start_stream(
             &instance_id,
             &serial,
             &StreamOptions::default(),
@@ -86,15 +88,18 @@ pub async fn start_screen_stream(
                 }
             },
         )?;
-        Ok(())
+        Ok(handle.scid().to_string())
     })
     .await
     .map_err(|e| Error::Other(e.to_string()))?
 }
 
 #[tauri::command]
-pub fn stop_screen_stream(instance_id: String) {
-    scrcpy_video::stop_stream(&instance_id);
+pub fn stop_screen_stream(instance_id: String, scid: Option<String>) {
+    match scid {
+        Some(scid) => scrcpy_video::stop_stream_if(&instance_id, &scid),
+        None => scrcpy_video::stop_stream(&instance_id),
+    }
 }
 
 #[tauri::command]

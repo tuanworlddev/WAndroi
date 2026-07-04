@@ -201,16 +201,18 @@ function parseStreamPacket(data: ArrayBuffer): StreamPacket {
 export async function startScreenStream(
   instanceId: string,
   onPacket: (packet: StreamPacket) => void,
-): Promise<void> {
+): Promise<string> {
   const channel = new Channel<ArrayBuffer>();
   channel.onmessage = (data) => {
     if (data instanceof ArrayBuffer) onPacket(parseStreamPacket(data));
   };
-  await invoke("start_screen_stream", { instanceId, channel });
+  return invoke<string>("start_screen_stream", { instanceId, channel });
 }
 
-export const stopScreenStream = (instanceId: string) =>
-  invoke<void>("stop_screen_stream", { instanceId });
+/** Pass the scid from startScreenStream so a stale unmount can never kill a
+ *  newer stream for the same instance (grid ⇄ solo switches). */
+export const stopScreenStream = (instanceId: string, scid?: string) =>
+  invoke<void>("stop_screen_stream", { instanceId, scid: scid ?? null });
 
 export const getStreamStatus = (instanceId: string) =>
   invoke<StreamStats | null>("get_stream_status", { instanceId });

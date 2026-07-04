@@ -55,8 +55,17 @@ interface DisplayState {
 
 export default function EmbeddedDisplay({
   instanceId,
+  title,
+  onExpand,
+  compact = false,
 }: {
   instanceId: string;
+  /** When set, a header pane with the name + tile actions is rendered. */
+  title?: string;
+  /** "Show this device on its own" action for grid tiles. */
+  onExpand?: () => void;
+  /** Grid tiles: slimmer chrome (no bottom nav bar). */
+  compact?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -175,12 +184,18 @@ export default function EmbeddedDisplay({
     decoderRef.current = decoder;
     configuredRef.current = false;
 
-    startScreenStream(instanceId, handlePacket).catch((e) =>
-      setState({ phase: "error", detail: errorMessage(e) }),
-    );
+    let scid: string | undefined;
+    let unmounted = false;
+    startScreenStream(instanceId, handlePacket)
+      .then((id) => {
+        scid = id;
+        if (unmounted) stopScreenStream(instanceId, id).catch(() => {});
+      })
+      .catch((e) => setState({ phase: "error", detail: errorMessage(e) }));
 
     return () => {
-      stopScreenStream(instanceId).catch(() => {});
+      unmounted = true;
+      stopScreenStream(instanceId, scid).catch(() => {});
       if (decoder.state !== "closed") decoder.close();
       decoderRef.current = null;
     };
@@ -250,6 +265,55 @@ export default function EmbeddedDisplay({
       ref={containerRef}
       className="flex h-full min-h-0 flex-col rounded-xl bg-gray-950 p-2"
     >
+      {title !== undefined && (
+        <div className="mb-1.5 flex shrink-0 items-center justify-between rounded-lg bg-gray-900 px-2 py-1">
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className={`size-1.5 shrink-0 rounded-full ${
+                state.phase === "streaming" ? "bg-emerald-500" : "bg-amber-400"
+              }`}
+            />
+            <span className="truncate text-xs font-medium text-gray-200">
+              {title}
+            </span>
+            <span className="shrink-0 text-[10px] text-gray-500">
+              {state.phase === "streaming" ? `${fps} fps` : ""}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-0.5">
+            <Button
+              variant="ghost"
+              onClick={() => control("back")}
+              title="Back"
+            >
+              ◁
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => control("home")}
+              title="Home"
+            >
+              ○
+            </Button>
+            {onExpand && (
+              <Button
+                variant="ghost"
+                onClick={onExpand}
+                title="Show this device on its own"
+              >
+                ⤢
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              onClick={toggleFullscreen}
+              title="Fullscreen"
+            >
+              ⛶
+            </Button>
+          </div>
+        </div>
+      )}
       <div className="relative flex min-h-0 flex-1 items-center justify-center">
         {state.phase === "connecting" && (
           <div className="absolute inset-0 flex items-center justify-center gap-2 text-sm text-gray-400">
@@ -284,40 +348,54 @@ export default function EmbeddedDisplay({
         />
       </div>
 
-      <div className="mt-2 flex items-center justify-between px-1">
-        <div className="flex gap-1">
-          <Button variant="ghost" onClick={() => control("back")} title="Back">
-            ◁
-          </Button>
-          <Button variant="ghost" onClick={() => control("home")} title="Home">
-            ○
-          </Button>
-          <Button
-            variant="ghost"
-            onClick={() => control("app_switch")}
-            title="Recent apps"
-          >
-            ▢
-          </Button>
-          <Button
-            variant="ghost"
-            onClick={() => control("notifications")}
-            title="Notifications"
-          >
-            ▽
-          </Button>
+      {compact ? null : (
+        <div className="mt-2 flex items-center justify-between px-1">
+          <div className="flex gap-1">
+            <Button
+              variant="ghost"
+              onClick={() => control("back")}
+              title="Back"
+            >
+              ◁
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => control("home")}
+              title="Home"
+            >
+              ○
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => control("app_switch")}
+              title="Recent apps"
+            >
+              ▢
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => control("notifications")}
+              title="Notifications"
+            >
+              ▽
+            </Button>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="text-[11px] text-gray-500">
+              {state.phase === "streaming"
+                ? `${videoSize.w}×${videoSize.h} · ${fps} fps · ~10 ms input`
+                : ""}
+            </span>
+            <Button
+              variant="ghost"
+              onClick={toggleFullscreen}
+              title="Fullscreen"
+            >
+              ⛶
+            </Button>
+          </div>
         </div>
-        <div className="flex items-center gap-3">
-          <span className="text-[11px] text-gray-500">
-            {state.phase === "streaming"
-              ? `${videoSize.w}×${videoSize.h} · ${fps} fps · ~10 ms input`
-              : ""}
-          </span>
-          <Button variant="ghost" onClick={toggleFullscreen} title="Fullscreen">
-            ⛶
-          </Button>
-        </div>
-      </div>
+      )}
     </div>
   );
 }
