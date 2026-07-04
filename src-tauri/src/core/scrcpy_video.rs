@@ -232,7 +232,7 @@ pub fn start_stream(
     // 1. Push the server jar — for microVM devices (adb-over-TCP) the bridge can
     // drop under load, so make sure the device is online first and retry.
     ensure_device_online(&adb, serial);
-    push_server_with_retry(&adb, serial, &server.to_string_lossy())?;
+    push_server(&adb, serial, &server.to_string_lossy())?;
 
     // 2. Forward a local TCP port to the server's abstract socket.
     let forward = exec::run_ok(
@@ -385,28 +385,23 @@ fn ensure_device_online(adb: &str, serial: &str) {
     }
 }
 
-/// Push the scrcpy server, retrying (and reconnecting a TCP bridge) a few times.
-fn push_server_with_retry(adb: &str, serial: &str, server: &str) -> Result<()> {
-    let mut last: Option<Error> = None;
-    for attempt in 0..3 {
-        match exec::run_ok(
-            adb,
-            &["-s", serial, "push", server, DEVICE_SERVER_PATH],
-            None,
-        ) {
-            Ok(_) => return Ok(()),
-            Err(e) => {
-                last = Some(e);
-                ensure_device_online(adb, serial);
-                std::thread::sleep(Duration::from_millis(400 * (attempt + 1)));
-            }
-        }
-    }
-    Err(Error::Other(format!(
-        "couldn't reach the device to start its screen stream — it may have \
-         disconnected (try Stop then Start). {}",
-        last.map(|e| e.to_string()).unwrap_or_default()
-    )))
+/// Push the scrcpy server. One attempt only — retrying a push to a stuck
+/// adb-over-TCP bridge just piles up hung `adb push` processes and makes the
+/// congestion worse. `ensure_device_online` already handled a plainly-offline
+/// device before this is called.
+fn push_server(adb: &str, serial: &str, server: &str) -> Result<()> {
+    exec::run_ok(
+        adb,
+        &["-s", serial, "push", server, DEVICE_SERVER_PATH],
+        None,
+    )
+    .map(|_| ())
+    .map_err(|e| {
+        Error::Other(format!(
+            "couldn't reach the device to start its screen stream — it may have \
+             disconnected (try Stop then Start). {e}"
+        ))
+    })
 }
 
 /// Turn a low-level read error into something a user can act on. `read_exact`

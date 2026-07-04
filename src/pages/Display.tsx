@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useApp } from "../store";
 import { Card, Button, EmptyState } from "../components/ui";
-import { MonitorPlay, Square, Link2, Unlink } from "lucide-react";
+import { MonitorPlay, Square, Link2, Unlink, Smartphone } from "lucide-react";
 import EmbeddedDisplay from "../components/EmbeddedDisplay";
 import {
   stopInstance,
@@ -224,12 +224,28 @@ export default function Display() {
                     onChange={() => toggle(inst.id)}
                   />
                 </label>
-                <EmbeddedDisplay
-                  instanceId={inst.id}
-                  title={inst.name}
-                  compact
-                  onExpand={() => setSolo(inst.id)}
-                />
+                {inst.engine_type === "microvm" ? (
+                  // Lightweight devices use a fragile adb-over-TCP bridge that
+                  // can't handle many concurrent scrcpy streams — show a
+                  // placeholder and stream one at a time on demand (solo).
+                  <button
+                    onClick={() => setSolo(inst.id)}
+                    className="flex h-full w-full flex-col items-center justify-center gap-2 rounded-xl bg-gray-900 text-gray-300 hover:bg-gray-800"
+                  >
+                    <Smartphone className="size-8 text-emerald-500" />
+                    <span className="text-sm font-medium">{inst.name}</span>
+                    <span className="text-xs text-gray-500">
+                      Lightweight · tap to view live
+                    </span>
+                  </button>
+                ) : (
+                  <EmbeddedDisplay
+                    instanceId={inst.id}
+                    title={inst.name}
+                    compact
+                    onExpand={() => setSolo(inst.id)}
+                  />
+                )}
               </div>
             ))}
           </div>
