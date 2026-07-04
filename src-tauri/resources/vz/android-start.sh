@@ -106,4 +106,17 @@ fi
 ss -ltn 2>/dev/null | grep -q ':5555' && echo "VM_5555_LISTENING"
 echo "ANDROID_ADB=$IP:5555"
 echo "=== START_DONE ==="
-while true; do sleep 3600; done
+
+# Supervisor: the adb bridge (socat proxy + Android's adbd) can die under load
+# (e.g. a burst of scrcpy connections), which strands the device "offline" with
+# no recovery. Keep both alive so adb stays reachable.
+while true; do
+  if ! pgrep -f "socat TCP-LISTEN:5555" >/dev/null 2>&1; then
+    nohup socat TCP-LISTEN:5555,fork,reuseaddr TCP:"$AIP":5555 >/dev/null 2>&1 &
+  fi
+  if ! waydroid shell -- ss -ltn 2>/dev/null | grep -q ':5555'; then
+    waydroid shell -- setprop service.adb.tcp.port 5555 2>/dev/null
+    waydroid shell -- start adbd 2>/dev/null
+  fi
+  sleep 10
+done
