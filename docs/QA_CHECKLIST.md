@@ -1,22 +1,23 @@
 # WAndroid — Manual QA Checklist
 
 Run on macOS Apple Silicon with the production build (or `npm run tauri dev`).
-Prereq: Android SDK at `~/Library/Android/sdk` or selectable via Settings.
+No prerequisites — WAndroid is self-contained.
 
-## Setup & SDK
+## First-run setup (self-contained)
 
-- [ ] Launch app → top bar shows "Android SDK ready" (green) within ~2 s
-- [ ] Settings → Android SDK card lists adb / emulator / avdmanager / sdkmanager with paths
-- [ ] Rename `~/Library/Android/sdk` temporarily → Re-detect → status turns red with setup guide; restore and Re-detect → green again
-- [ ] "Choose folder…" with a wrong folder → card reports missing components
-- [ ] First run (no devices, `wandroid_done` unset): setup wizard appears; Skip works; wizard does not reappear after skip
+- [ ] Fresh machine simulation: `rm -rf ~/Library/Application\ Support/WAndroid`, mount the DMG, drag to Applications, launch
+- [ ] Bundled build: runtime installs automatically (~30-60 s), toast "Android runtime installed", top bar turns green — with Wi-Fi OFF
+- [ ] Slim build: setup card asks for license acceptance, downloads ~2 GB with live progress, then ready
+- [ ] Settings → Android runtime card lists Emulator / adb / system image(s) with versions
+- [ ] Setup wizard appears on first run (no devices); Skip works; does not reappear
+- [ ] `~/Library/Application Support/WAndroid/{sdk,avd,logs,wandroid.db,config.toml}` exist; nothing written to `~/.android` or `~/Library/Android`
 
 ## Device creation
 
 - [ ] Instances → Create device: image dropdown lists arm64 Google Play images, installed ones marked
 - [ ] Create with an **installed** image → done in <30 s, device appears in list and sidebar
 - [ ] Create with a **non-installed** image → progress bar shows download percent, then creates (needs network; ~1.5–2.5 GB)
-- [ ] `~/.android/avd/<avd>.ini` contains real `target=android-XX` (NOT `android-0`)
+- [ ] `~/Library/Application Support/WAndroid/avd/<avd>.ini` contains real `target=android-XX`
 - [ ] `config.ini` has `PlayStore.enabled = yes`, `hw.keyboard = yes`, chosen RAM/cores/resolution
 - [ ] Device name with spaces/emoji → sanitized AVD name, no error
 
@@ -77,7 +78,7 @@ Prereq: Android SDK at `~/Library/Android/sdk` or selectable via Settings.
 ## Settings & logs
 
 - [ ] Theme dark/light/system switches immediately and persists
-- [ ] GPU mode change takes effect on next instance start (check `~/.wandroid/logs/emulator-<avd>.log` command line)
+- [ ] GPU mode change takes effect on next instance start (check `~/Library/Application Support/WAndroid/logs/emulator-<avd>.log` command line)
 - [ ] Developer mode off → raw shell command rejected; on → works
 - [ ] Logs page shows entries; search and level filter work
 - [ ] Export logs → zip saved and revealed; contains wandroid.log + emulator logs
@@ -86,4 +87,4 @@ Prereq: Android SDK at `~/Library/Android/sdk` or selectable via Settings.
 ## Persistence
 
 - [ ] Quit and relaunch → devices, settings, keymap profiles all intact
-- [ ] `~/.wandroid/wandroid.db`, `config.toml`, `logs/` exist
+- [ ] `~/Library/Application Support/WAndroid/` holds db, config, logs

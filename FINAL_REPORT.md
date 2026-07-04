@@ -1,120 +1,85 @@
-# WAndroid — Final Report
+# WAndroid — Final Report (v0.2.0, self-contained edition)
 
-**Product:** WAndroid 0.1.0 — desktop manager for official Android Emulator instances
+**Product:** WAndroid — self-contained Android emulator manager. Users install
+a DMG and run Android; no Android SDK, no Java, no external dependencies.
 **Platform:** macOS Apple Silicon (ARM64)
-**Stack:** Tauri 2 · Rust · React 19 + TypeScript + Tailwind 4 · SQLite (rusqlite) · TOML config · JSON-lines logs
-**Built & verified on:** Apple M5, 24 GB RAM, macOS 26.5.1, Android SDK at `~/Library/Android/sdk`
+**Stack:** Tauri 2 · Rust · React 19 + TypeScript + Tailwind 4 · SQLite · TOML · JSON-lines logs
+**Built & verified on:** Apple M5, 24 GB RAM, macOS 26.5.1
 
-## Completed features (Definition of Done)
+## Objective status
 
-- [x] macOS DMG builds successfully → `src-tauri/target/release/bundle/dmg/WAndroid_0.1.0_aarch64.dmg`
-- [x] Android SDK detection (env vars → default path → manual picker, persisted to `~/.wandroid/config.toml`)
-- [x] arm64 Google Play AVD creation end-to-end (image list → download w/ progress → create → metadata patch)
-- [x] Emulator start/stop lifecycle (deterministic serials, boot watcher, health checks, adoption after app restart, force kill)
-- [x] Play Store opens (`com.android.vending`); sign-in is manual inside the emulator, by design
-- [x] APK install/uninstall (drag & drop + picker; friendly INSTALL_FAILED_* messages)
-- [x] App/game launch (monkey launcher intent)
-- [x] File push/pull + remote file management (rename/delete/mkdir/breadcrumbs)
-- [x] Screenshot (preview, clipboard, Finder reveal) and screen recording (≤3 min, no audio — documented)
-- [x] Multi-instance (2+ concurrent, RAM guardrail warnings, Stop All, clone, delete)
-- [x] Key mapping profiles (tap/swipe/hold, WASD preset, screenshot coordinate picker; saved in SQLite)
-- [x] Settings persist across restarts (theme incl. dark mode, GPU mode, defaults, folders, developer mode)
-- [x] Comprehensive logs (JSON lines at `~/.wandroid/logs/wandroid.log`, per-AVD emulator logs, viewer with search/filter, zip export, 50-op command history)
-- [x] README with setup, wizard walkthrough, and limitations
-- [x] Known limitations documented (`docs/research/known-limitations.md`)
-- [ ] Human QA pass of `docs/QA_CHECKLIST.md` (items needing a person at the GUI — see below)
+- [x] **Self-contained DMG** → `src-tauri/target/release/bundle/dmg/WAndroid_0.2.0_aarch64.dmg` (2.47 GB; ships emulator 37.1.6 + platform-tools 37.0.0 + Android 17 Google Play arm64 image)
+- [x] **No external SDK detection** — `android_sdk.rs` replaced by `sdk_internal.rs`; the app only ever uses its private runtime
+- [x] **Internal Setup on first run** — bundled components auto-install into `~/Library/Application Support/WAndroid/` with zero clicks (verified: 39 s for the 9.4 GB payload); missing components download from `dl.google.com` after in-app license acceptance
+- [x] **All paths internal** — emulator/adb resolved from the app data dir; bundle payload located inside `WAndroid.app/Contents/Resources/`; spawns pinned via `ANDROID_HOME`/`ANDROID_SDK_ROOT`/`ANDROID_AVD_HOME`
+- [x] **API 33+ arm64 Google Play images** — live catalog parsed from Google's `sys-img2-3.xml` with an offline static fallback; checksum-verified downloads
+- [x] **"SDK not found" is impossible** — and so is the `target=android-0` HVF boot bug: AVDs are generated in pure Rust with correct metadata by construction (avdmanager, sdkmanager and the JVM are gone)
+- [x] Google Play manual login, APK install, app management, file transfer, screenshots, limited recording, key macros, multi-instance with resource alerts, dark mode — all carried over from v0.1 on the internal runtime
 
 ## Verification performed
 
-### Automated
-
 | Check | Result |
 |---|---|
-| `cargo test --lib` | 23 passed / 0 failed |
+| `cargo test --lib` | 24 passed / 0 failed |
 | `cargo clippy --all-targets` | 0 warnings |
-| `cargo fmt --check` | clean |
-| `npx tsc --noEmit`, `eslint`, `prettier --check` | clean |
-| `npm run tauri build` | exit 0, DMG + .app produced |
-| `cargo run --example smoke` | **18/18 PASS** (real SDK + emulator) |
+| `tsc` / `eslint` / `prettier` / `vite build` | clean |
+| `cargo run --example smoke` (self-contained) | **17/17 PASS** |
+| `npm run tauri build` (9.4 GB payload) | exit 0 → 2.47 GB DMG |
+| Packaged .app first-run (clean data dir) | auto-setup in ~39 s, adb live |
 
-Smoke test transcript (final run): sdk-detect · installed-arm64-play-image ·
-create-avd · ini-target-patched · config-hw-profile · **boot 14 s** ·
-health-running · abi-arm64 · open-play-store · push-pull-roundtrip · list-dir ·
-screenshot · package-list (258 pkgs, Play Store present) · input-tap ·
-graceful-stop · clone-avd · clone-has-config · cleanup — all PASS.
+Smoke test flow (all PASS): fresh data dir → status reports bundle →
+internal setup 6 s → pure-Rust AVD (`target=android-37.1`, PlayStore=yes)
+→ boot 29 s → ABI arm64 / API 37 → Play Store opens → push/pull roundtrip
+→ screenshot → 258 packages → graceful stop → clone → cleanup.
 
-### Live CLI validation (Phase 0 + multi-instance)
+Packaged-app test: launched `WAndroid.app` with `WANDROID_DATA_DIR` pointed
+at an empty folder — the frontend auto-triggered setup, logs show
+`copying bundled emulator` / `copying bundled image android-37.1`, and the
+internal adb answered within 39 s. The DMG mounts and the .app carries the
+full runtime in Resources.
 
-- Boot times measured: 36 s cold (first boot, `-gpu host`), 14–15 s warm.
-- Both GPU modes validated: `host` (Metal/gfxstream) and `swiftshader_indirect`.
-- Two instances ran side by side (`emulator-5554` + `emulator-5556`),
-  serial↔AVD mapping via `adb emu avd name`, combined 7.9 GB RSS, both
-  stopped cleanly.
-- Production `.app` launched: created `~/.wandroid/{wandroid.db,logs/}`,
-  ran real `adb devices` health polls (visible in the JSON log), quit cleanly.
+## Architecture highlights
 
-## Key findings you should know about (docs/research/)
+- **`core/paths.rs`** — single source of truth for the data layout
+  (`~/Library/Application Support/WAndroid/{sdk,avd,logs,wandroid.db,config.toml}`),
+  bundle resolution inside the .app, `WANDROID_DATA_DIR`/`WANDROID_BUNDLE_SDK`
+  overrides for tests, automatic migration from the old `~/.wandroid`.
+- **`core/sdk_internal.rs`** — component status + first-run setup engine
+  (bundle copy via `ditto --noqtn`, else download via system curl with
+  progress + checksum verify). No new Rust dependencies.
+- **`core/avd.rs`** — AVD create/list/clone/delete in pure Rust. The
+  config.ini template mirrors a validated real AVD; the root .ini always
+  carries the correct `target=`, so the Apple-Silicon HVF bug documented in
+  v0.1 research cannot occur.
+- **`core/images.rs`** — arm64 Google Play catalog (API 33+): live
+  repository-XML parse, offline fallback, installed detection, and
+  discovery of bundled images not in the catalog.
+- **Two build flavors** — `scripts/prepare-bundle-sdk.sh` + `tauri build`
+  → fully offline 2.47 GB DMG; skip the script → ~5 MB slim DMG that
+  downloads on first run behind license acceptance (the compliant default
+  for public distribution; see licensing note below).
 
-1. **`target=android-0` bug (load-bearing).** cmdline-tools avdmanager
-   mis-writes the API level for dot-versioned images (android-36.1/37.0/37.1).
-   The emulator then never enables HVF on Apple Silicon, TCG fallback dies on
-   macOS 26 (`mprotect: Permission denied`), and boot hangs forever. WAndroid
-   patches `~/.android/avd/<name>.ini` after every create. Root-caused against
-   `android-qemu2-glue/main.cpp` (`-enable-hvf` requires `apiLevel >= 21`).
-2. **Zombie PIDs.** Spawned emulators must be reaped (`child.wait()` in a
-   thread) or liveness checks report stopped instances as running.
-3. **toybox `ls` format change** on API 37: nanosecond timestamps + timezone
-   column; the file-manager parser handles both formats.
-4. **arm64 Play images reach back to API 28** (spec expected a 31+ floor);
-   newest is android-37.1 (Android 17), published as 16 KB-page-size only.
+## Licensing note (important before public distribution)
 
-## Manual QA — instructions for the human
+The bundled DMG redistributes Google's emulator and a Google Play system
+image. That is fine for personal/internal builds, but public distribution
+is governed by the Android SDK Terms and Google Play licensing — review
+them first. The slim build sidesteps this entirely: each user downloads
+Google's components from Google and accepts the terms in-app.
 
-Run `docs/QA_CHECKLIST.md` top to bottom against the DMG build. The items
-that genuinely need human eyes/hands:
+## Manual QA remaining (docs/QA_CHECKLIST.md)
 
-1. Setup wizard flow on a machine without a device (or after
-   `sqlite3 ~/.wandroid/wandroid.db "delete from settings where key='wizard_done'; delete from instances;"`).
-2. Google Play sign-in with a real account inside the emulator window.
-3. Drag & drop of an .apk onto the Apps page.
-4. Screenshot "Copy to clipboard" → paste in Preview.
-5. Key mapping against a real game (verify tap positions and latency feel).
-6. Dark mode visuals across all pages.
+1. DMG install on a truly clean Mac (or fresh user account), Wi-Fi off →
+   auto-setup → create device → boot.
+2. Slim-build path: license checkbox → 2 GB download with progress.
+3. Google Play sign-in with a real account.
+4. Drag-drop APK feel, key-mapping latency feel, dark-mode visuals.
 
-## Known limitations (summary)
+## Recommended next steps
 
-Separate emulator window (no embedding in v1) · ADB input latency 100–300 ms ·
-recording without audio, ≤3 min · Play Integrity-protected apps may refuse
-emulators (no bypass, by policy) · one running instance per AVD (clone for
-more) · unsigned build (right-click → Open) · macOS Apple Silicon only.
-
-## Recommended next steps (v2)
-
-1. **Embedded display via scrcpy protocol** — plan in
-   `docs/research/embedded-display-macos.md`: vendor `scrcpy-server.jar`,
-   Rust demuxer, WebCodecs (or Metal) rendering inside the WAndroid window;
-   also replaces `adb shell input` for ~5–10× lower key-mapping latency.
-2. Code signing + notarization for distribution.
-3. APK metadata via `aapt2 dump badging` (icons + labels in the Apps list).
-4. Transfer progress streaming for large `adb push/pull`.
-5. Windows/Linux ports once macOS is field-stable.
-6. Snapshot management (fast resume) — the emulator supports it; WAndroid
-   currently runs `-no-snapshot` for determinism.
-
-## Repository map
-
-```
-spec.md                      original brief
-README.md                    user-facing docs
-RELEASE_NOTES.md             0.1.0 notes
-FINAL_REPORT.md              this file
-docs/IMPLEMENTATION_PLAN.md  architecture + phase table
-docs/PROGRESS_REPORT.md      per-phase status + test summary
-docs/QA_CHECKLIST.md         manual test plan
-docs/RELEASE_CHECKLIST.md    pre-release steps
-docs/research/               Phase 0 + Phase 12 research (4 + 1 docs)
-src/                         React frontend (7 pages, 10 components)
-src-tauri/src/core/          Rust: sdk, avd, emulator, adb, db, exec, config, logging, error
-src-tauri/src/commands/      40 Tauri commands
-src-tauri/examples/smoke.rs  18-check end-to-end harness
-```
+1. Code-sign + notarize (required for painless distribution of either flavor).
+2. Delta runtime updater (pull newer stable emulator from Google's repo).
+3. Embedded display via scrcpy protocol (plan: docs/research/embedded-display-macos.md).
+4. Trim the bundled image (omit ps16k variant in favor of the smaller plain
+   API 34 image ≈ 1.5 GB compressed) if DMG size matters more than latest OS.
+5. Windows/Linux ports of `paths.rs`/`downloader.rs` (the rest is portable).
