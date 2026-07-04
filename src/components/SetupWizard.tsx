@@ -2,11 +2,11 @@ import { useState } from "react";
 import { useApp } from "../store";
 import { updateSetting } from "../api";
 import { Button } from "./ui";
-import SdkStatusCard from "./SdkStatusCard";
+import SetupCard from "./SetupCard";
 import CreateDeviceModal from "./CreateDeviceModal";
 
 /**
- * First-run wizard: Welcome → Android SDK → first device.
+ * First-run wizard: Welcome → one-time runtime setup → first device.
  * Shown until a device exists or the user skips it (settings.wizard_done).
  */
 export default function SetupWizard() {
@@ -49,20 +49,22 @@ export default function SetupWizard() {
               your control panel.
             </p>
             <p className="text-xs text-gray-400">
-              Requirements: Android SDK (installed with Android Studio) with
-              command-line tools, and about 10 GB of disk space per device.
+              Everything Android needs ships inside WAndroid — no Android
+              Studio, SDK or Java required. Allow about 10 GB of disk space per
+              device.
             </p>
           </div>
         )}
 
         {step === 1 && (
           <div className="space-y-3">
-            <h2 className="text-lg font-semibold">Android SDK</h2>
+            <h2 className="text-lg font-semibold">One-time setup</h2>
             <p className="text-sm text-gray-600 dark:text-gray-300">
-              WAndroid needs the Android SDK. It is detected automatically when
-              installed; otherwise follow the steps below.
+              WAndroid installs its own private Android runtime (emulator,
+              device bridge and system image) into its data folder. This happens
+              once and takes seconds when components ship inside the app.
             </p>
-            <SdkStatusCard />
+            <SetupCard />
           </div>
         )}
 
@@ -107,7 +109,7 @@ export default function SetupWizard() {
                 disabled={step === 1 && !sdkStatus.ready}
                 title={
                   step === 1 && !sdkStatus.ready
-                    ? "Waiting for the Android SDK to be ready"
+                    ? "Finish the runtime setup first"
                     : undefined
                 }
               >

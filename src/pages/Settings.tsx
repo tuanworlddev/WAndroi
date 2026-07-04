@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "../store";
 import { getSettings, updateSetting, errorMessage, notify } from "../api";
 import { Card, Button } from "../components/ui";
-import SdkStatusCard from "../components/SdkStatusCard";
+import SetupCard from "../components/SetupCard";
 import { applyTheme } from "../theme";
 
 const field =
@@ -46,7 +46,7 @@ export default function Settings() {
     <div className="mx-auto max-w-3xl space-y-4">
       <h1 className="text-lg font-semibold">Settings</h1>
 
-      <SdkStatusCard />
+      <SetupCard />
 
       <Card title="Appearance">
         <label className="flex items-center justify-between text-sm">

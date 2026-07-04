@@ -48,15 +48,16 @@ export function notify(kind: "success" | "error" | "info", message: string) {
   uiLog(kind === "success" ? "info" : kind, message);
 }
 
-// ---- SDK ----
+// ---- Internal SDK / first-run setup ----
 
-export const getSdkStatus = () => invoke<SdkStatus>("get_android_sdk_status");
+export const getSdkStatus = () => invoke<SdkStatus>("get_sdk_status");
 
-export const refreshSdkStatus = () =>
-  invoke<SdkStatus>("refresh_android_sdk_status");
+export const acceptLicenses = () => invoke<void>("accept_licenses");
 
-export const setSdkPath = (path: string | null) =>
-  invoke<SdkStatus>("set_android_sdk_path", { path });
+export const runInternalSetup = () => invoke<SdkStatus>("run_internal_setup");
+
+export const downloadSystemImage = (pkg: string) =>
+  invoke<void>("download_system_image", { package: pkg });
 
 // ---- Instances / devices ----
 

@@ -1,6 +1,6 @@
 [package]
 name = "wandroid"
-version = "0.1.0"
+version = "0.2.0"
 description = "Manager for official Android Emulator instances"
 authors = ["WAndroid"]
 edition = "2021"

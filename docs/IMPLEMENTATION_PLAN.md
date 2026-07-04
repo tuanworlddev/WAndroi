@@ -1,6 +1,7 @@
 # WAndroid — Implementation Plan
 
-Desktop manager for official Android Emulator instances (macOS Apple Silicon first).
+SELF-CONTAINED desktop manager for official Android Emulator instances (macOS Apple Silicon).
+Users install a DMG and run Android — no external SDK, no Java (v0.2 architecture).
 Spec: `../spec.md`. Research: `research/`. Status legend: ✅ done · 🚧 in progress · ⬜ pending.
 
 ## Architecture
@@ -10,18 +11,17 @@ Spec: `../spec.md`. Research: `research/`. Status legend: ✅ done · 🚧 in pr
 │  React + TS + Tailwind (src/)          Rust core (src-tauri/src/)        │
 │  ┌─────────────────────────┐  invoke   ┌──────────────────────────────┐  │
 │  │ Dashboard / Instances / │ ────────► │ commands/  (Tauri commands)  │  │
-│  │ Apps / Files / Settings │ ◄──────── │ core/android_sdk.rs          │  │
-│  │ Logs · setup wizard     │  events   │ core/avd_manager.rs          │  │
-│  └─────────────────────────┘           │ core/emulator_manager.rs     │  │
-│                                        │ core/adb.rs                  │  │
-│                                        │ core/db.rs (rusqlite)        │  │
-│                                        │ core/config.rs (TOML)        │  │
-│                                        │ core/logging.rs (JSON lines) │  │
+│  │ Apps / Files / Settings │ ◄──────── │ core/sdk_internal.rs (setup) │  │
+│  │ Logs · setup wizard     │  events   │ core/avd.rs  (pure-Rust AVD) │  │
+│  └─────────────────────────┘           │ core/images.rs (catalog)     │  │
+│  Resources/sdk (bundled runtime) ────► │ core/downloader.rs (curl)    │  │
+│                                        │ core/emulator_manager.rs     │  │
+│                                        │ core/adb.rs · db · paths     │  │
 │                                        └──────────────┬───────────────┘  │
 └───────────────────────────────────────────────────────┼──────────────────┘
-                          spawns / talks to             ▼
-        emulator -avd <name> (separate window) · adb · avdmanager · sdkmanager
-                     state: ~/.wandroid/{wandroid.db, config.toml, logs/}
+                     spawns (ANDROID_*HOME pinned)      ▼
+        internal emulator -avd <name> (separate window) · internal adb
+   state: ~/Library/Application Support/WAndroid/{sdk,avd,logs,db,config}
 ```
 
 Key design decisions (grounded in Phase 0 research):

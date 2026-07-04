@@ -6,7 +6,7 @@ import {
   getSettings,
   listInstances,
   refreshInstances,
-  refreshSdkStatus,
+  runInternalSetup,
   notify,
   uiLog,
   errorMessage,
@@ -63,26 +63,26 @@ export default function App() {
         uiLog(
           status.ready ? "info" : "warn",
           status.ready
-            ? `Android SDK detected at ${status.sdk_root}`
-            : "Android SDK not ready",
+            ? "Android runtime ready (self-contained)"
+            : "First-run setup pending",
         );
+        // Fully-bundled install: set up silently on first launch. No
+        // downloads happen here — components are copied out of the .app.
+        if (
+          !status.ready &&
+          status.bundle_available &&
+          status.bundle_has_image
+        ) {
+          uiLog("info", "Installing bundled Android runtime…");
+          runInternalSetup()
+            .then((s) => {
+              setSdkStatus(s);
+              if (s.ready) notify("success", "Android runtime installed");
+            })
+            .catch((e) => uiLog("error", errorMessage(e)));
+        }
       })
       .catch((e) => uiLog("error", errorMessage(e)));
-
-    // While the SDK isn't ready, keep re-detecting so a fresh install
-    // (Android Studio, brew, sdkmanager) is picked up without user action.
-    const sdkTimer = setInterval(() => {
-      if (useApp.getState().sdkStatus?.ready) return;
-      refreshSdkStatus()
-        .then((status) => {
-          const wasReady = useApp.getState().sdkStatus?.ready;
-          setSdkStatus(status);
-          if (status.ready && !wasReady) {
-            notify("success", `Android SDK detected at ${status.sdk_root}`);
-          }
-        })
-        .catch(() => {});
-    }, 10000);
 
     // Initial load reconciles stored status with reality.
     refreshInstances().then(setInstances).catch(console.error);
@@ -98,7 +98,6 @@ export default function App() {
     return () => {
       unlisten.then((fn) => fn());
       clearInterval(timer);
-      clearInterval(sdkTimer);
     };
   }, [setSdkStatus, setInstances]);
 

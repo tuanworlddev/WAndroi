@@ -38,6 +38,7 @@ pub struct InternalSdkStatus {
     pub bundle_available: bool,
     pub bundle_has_image: bool,
     pub hypervisor_ok: bool,
+    pub licenses_accepted: bool,
 }
 
 fn component(name: &str, bin: &Path, pkg_dir: &Path) -> Component {
@@ -101,6 +102,7 @@ pub fn status() -> InternalSdkStatus {
         bundle_available: bundle.is_some(),
         bundle_has_image,
         hypervisor_ok: hypervisor_ok(),
+        licenses_accepted: super::config::load().licenses_accepted,
     }
 }
 

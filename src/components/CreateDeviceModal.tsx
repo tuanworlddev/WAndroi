@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import type { SystemImage } from "../types";
 import {
+  acceptLicenses,
   createDevice,
   listSystemImages,
   errorMessage,
   errorDetail,
   notify,
 } from "../api";
+import { useApp } from "../store";
 import { Button, Spinner } from "./ui";
 
 /** Field-level validation; returns error strings keyed by field. */
@@ -63,6 +65,7 @@ export default function CreateDeviceModal({
   const [cores, setCores] = useState(4);
 
   const [creating, setCreating] = useState(false);
+  const [licenseChecked, setLicenseChecked] = useState(false);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [error, setError] = useState<{
     msg: string;
@@ -101,15 +104,21 @@ export default function CreateDeviceModal({
 
   const selectedImage = images?.find((i) => i.package === image);
   const needsDownload = selectedImage && !selectedImage.installed;
+  const sdkStatus = useApp((s) => s.sdkStatus);
+  const needsLicense =
+    !!needsDownload && !sdkStatus?.licenses_accepted && !licenseChecked;
 
   const fieldErrors = validateDeviceForm({ name, width, height, dpi });
   const isValid = Object.keys(fieldErrors).length === 0 && !!image;
 
   const submit = async () => {
-    if (!isValid) return;
+    if (!isValid || needsLicense) return;
     setCreating(true);
     setError(null);
     try {
+      if (needsDownload && licenseChecked && !sdkStatus?.licenses_accepted) {
+        await acceptLicenses();
+      }
       const instance = await createDevice({
         name: name.trim(),
         system_image: image,
@@ -176,7 +185,9 @@ export default function CreateDeviceModal({
                 {images.map((img) => (
                   <option key={img.package} value={img.package}>
                     {img.display_name}
-                    {img.installed ? " — installed" : " — download ~1.5 GB"}
+                    {img.installed
+                      ? " — installed"
+                      : ` — download ${img.size_mb > 0 ? `${(img.size_mb / 1024).toFixed(1)} GB` : ""}`}
                   </option>
                 ))}
               </select>
@@ -333,6 +344,29 @@ export default function CreateDeviceModal({
           </div>
         )}
 
+        {needsDownload && !sdkStatus?.licenses_accepted && !creating && (
+          <label className="mt-4 flex items-start gap-2 text-xs text-gray-600 dark:text-gray-300">
+            <input
+              type="checkbox"
+              className="mt-0.5 accent-emerald-600"
+              checked={licenseChecked}
+              onChange={(e) => setLicenseChecked(e.target.checked)}
+            />
+            <span>
+              I accept the{" "}
+              <a
+                href="https://developer.android.com/studio/terms"
+                target="_blank"
+                rel="noreferrer"
+                className="text-emerald-600 underline"
+              >
+                Android SDK license terms
+              </a>{" "}
+              for downloading this system image from Google.
+            </span>
+          </label>
+        )}
+
         <div className="mt-5 flex justify-end gap-2">
           <Button onClick={onClose} disabled={creating}>
             Cancel
@@ -340,11 +374,14 @@ export default function CreateDeviceModal({
           <Button
             variant="primary"
             onClick={submit}
-            disabled={creating || !isValid}
+            disabled={creating || !isValid || needsLicense}
             title={
-              !isValid && !creating
-                ? (Object.values(fieldErrors)[0] ?? "Select an Android version")
-                : undefined
+              needsLicense
+                ? "Accept the license terms to download this image"
+                : !isValid && !creating
+                  ? (Object.values(fieldErrors)[0] ??
+                    "Select an Android version")
+                  : undefined
             }
           >
             {creating ? (

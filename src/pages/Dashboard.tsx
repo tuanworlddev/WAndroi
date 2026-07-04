@@ -1,7 +1,7 @@
 import { useApp, runningCount } from "../store";
 import { Card, Button, EmptyState } from "../components/ui";
 import StatusDot from "../components/StatusDot";
-import SdkStatusCard from "../components/SdkStatusCard";
+import SetupCard from "../components/SetupCard";
 
 export default function Dashboard() {
   const { sdkStatus, instances, setPage } = useApp();
@@ -28,16 +28,18 @@ export default function Dashboard() {
               }`}
             />
             <span className="text-sm font-medium">
-              {sdkStatus?.ready ? "SDK ready" : "SDK not ready"}
+              {sdkStatus?.ready ? "Runtime ready" : "Setup needed"}
             </span>
           </div>
           <div className="mt-1 truncate text-xs text-gray-500">
-            {sdkStatus?.sdk_root ?? "Android SDK not found"}
+            {sdkStatus?.ready
+              ? "Self-contained Android runtime"
+              : "One-time setup required"}
           </div>
         </Card>
       </div>
 
-      {!sdkStatus?.ready && <SdkStatusCard />}
+      {!sdkStatus?.ready && <SetupCard />}
 
       <Card
         title="Devices"

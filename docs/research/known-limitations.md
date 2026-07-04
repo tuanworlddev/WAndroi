@@ -55,3 +55,17 @@ Living document — updated per phase. Last update: Phase 0 (2026-07-04).
     `Warning: … SDK XML versions up to 3 …` when Android Studio (newer) manages
     the same SDK. Harmless for listing/installing, but the avdmanager bug in
     (2) stems from the same version skew.
+
+## Self-contained edition (0.2.0)
+
+13. **Bundled-build licensing.** A DMG built with `scripts/prepare-bundle-sdk.sh`
+    contains Google's emulator and a Google Play system image. Distributing
+    that DMG publicly is subject to the Android SDK and Google Play licensing
+    terms — the slim build (download-on-first-run with in-app license
+    acceptance) is the compliant default for public distribution.
+14. **Bundled DMG size.** The Play system image is ~8 GB unpacked; the
+    compressed DMG lands at several GB, and first-run setup needs the same
+    amount free in `~/Library/Application Support/WAndroid/`.
+15. **Runtime updates.** The bundled emulator/platform-tools versions are
+    frozen at build time. The Repair action reinstalls from the bundle; a
+    future updater could pull newer stable builds from Google's repository.

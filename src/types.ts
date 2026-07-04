@@ -21,32 +21,44 @@ export interface Instance {
   updated_at: string;
 }
 
-export interface SdkBinary {
+export interface Component {
   name: string;
-  path: string | null;
+  installed: boolean;
   version: string | null;
+  path: string;
 }
 
+/** Status of the internal (bundled) SDK — no external SDK is ever used. */
 export interface SdkStatus {
-  sdk_root: string | null;
-  source: string | null; // "env:ANDROID_HOME" | "env:ANDROID_SDK_ROOT" | "default" | "config"
-  ready: boolean;
-  adb: SdkBinary;
-  emulator: SdkBinary;
-  avdmanager: SdkBinary;
-  sdkmanager: SdkBinary;
-  java_home: string | null;
+  sdk_root: string;
+  data_dir: string;
+  ready: boolean; // tools + at least one system image
+  tools_ready: boolean; // emulator + adb present
+  emulator: Component;
+  platform_tools: Component;
+  installed_images: string[];
+  bundle_available: boolean;
+  bundle_has_image: boolean;
   hypervisor_ok: boolean;
-  missing: string[];
+  licenses_accepted: boolean;
 }
 
 export interface SystemImage {
-  package: string; // e.g. "system-images;android-36;google_apis_playstore;arm64-v8a"
+  package: string; // e.g. "system-images;android-34;google_apis_playstore;arm64-v8a"
   api_level: number;
-  api_target: string; // e.g. "android-36.1"
+  api_target: string; // e.g. "android-34"
   tag: string; // e.g. "google_apis_playstore"
   installed: boolean;
   display_name: string;
+  url: string;
+  size_mb: number;
+  checksum: string;
+}
+
+export interface SetupProgress {
+  component: string; // "emulator" | "platform-tools" | "system-image" | "all"
+  phase: string; // "copying" | "downloading" | "unzipping" | "done" | "error"
+  percent: number;
 }
 
 export interface InstalledApp {

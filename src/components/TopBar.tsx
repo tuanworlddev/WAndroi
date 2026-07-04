@@ -10,7 +10,7 @@ export default function TopBar() {
         <button
           onClick={() => setPage("settings")}
           className="flex items-center gap-2 rounded-full border border-gray-200 px-3 py-1 text-xs hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800"
-          title={sdkStatus?.sdk_root ?? "Android SDK not detected"}
+          title={sdkStatus?.data_dir ?? "WAndroid runtime"}
         >
           <span
             className={`size-2 rounded-full ${
@@ -22,10 +22,10 @@ export default function TopBar() {
             }`}
           />
           {sdkStatus == null
-            ? "Checking SDK…"
+            ? "Checking…"
             : sdkStatus.ready
-              ? "Android SDK ready"
-              : "Android SDK missing"}
+              ? "Android ready"
+              : "Setup needed"}
         </button>
         {running > 0 && (
           <span className="text-xs text-gray-500">
