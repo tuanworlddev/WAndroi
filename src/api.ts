@@ -218,8 +218,8 @@ export const microvmBaseProvisioned = () =>
 /** Provision the shared base rootfs once (~20-40 min); emits microvm-provision-progress. */
 export const microvmProvisionBase = () => invoke<void>("microvm_provision_base");
 /** Create a lightweight (microVM/Waydroid) instance from the provisioned base. */
-export const createMicrovmInstance = (name: string) =>
-  invoke<Instance>("create_microvm_instance", { name });
+export const createMicrovmInstance = (name: string, ramMb?: number) =>
+  invoke<Instance>("create_microvm_instance", { name, ramMb });
 
 // ---- multi-instance input sync ----
 export const createSyncGroup = (masterId: string, slaveIds: string[]) =>

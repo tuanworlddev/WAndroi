@@ -227,12 +227,12 @@ pub fn clone_base_rootfs(id: &str) -> Result<PathBuf> {
     Ok(dst)
 }
 
-/// Start a real-Android microVM for `id`: boots the binder kernel with the
-/// switch_root initramfs against the provisioned rootfs, waits for Android to
-/// reach `boot_completed` (the guest prints `=== START_DONE ===`), then
-/// connects the host adb to it over TCP. Errors clearly if the binder kernel or
-/// a provisioned rootfs is missing.
-pub fn start(id: &str) -> Result<AndroidVm> {
+/// Start a real-Android microVM for `id` with `memory_mb` of RAM: boots the
+/// binder kernel with the switch_root initramfs against the provisioned rootfs,
+/// waits for Android to reach `boot_completed` (the guest prints
+/// `=== START_DONE ===`), then connects the host adb over TCP. Errors clearly if
+/// the binder kernel or a provisioned rootfs is missing.
+pub fn start(id: &str, memory_mb: u64) -> Result<AndroidVm> {
     if !microvm::android_kernel_available() {
         return Err(Error::Other(
             "the binder-enabled Android kernel is not built — run \
@@ -250,11 +250,10 @@ pub fn start(id: &str) -> Result<AndroidVm> {
     let vm_dir = microvm::microvm_dir().join(id);
     let initrd = build_android_initrd(&vm_dir)?;
 
-    // 2 GB is enough for Android 13/Waydroid and keeps the per-instance host
-    // footprint down so more fit in RAM (a running instance uses roughly its
-    // allocation as Android's page cache/heap grow into it — 4 GB each meant
-    // only ~3-4 fit on 24 GB and the rest swapped, hanging their adb).
-    let mut cfg = VmConfig::android(id, 2048)?;
+    // A running instance uses roughly its allocation (Android's page cache/heap
+    // grow into it), so keep it modest — 2 GB fits Android 13 and lets many run.
+    // Clamp to a sane range regardless of what the UI sent.
+    let mut cfg = VmConfig::android(id, memory_mb.clamp(1536, 8192))?;
     cfg.initrd = initrd;
     cfg.rootfs = Some(rootfs);
     cfg.cmdline = "console=hvc0".into();

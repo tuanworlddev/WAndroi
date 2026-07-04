@@ -25,7 +25,7 @@ fn main() {
 
     let t0 = Instant::now();
     println!("booting real Android in a microVM via container_android::start(\"{ID}\") …");
-    let vm = match container_android::start(ID) {
+    let vm = match container_android::start(ID, 2048) {
         Ok(vm) => vm,
         Err(e) => {
             eprintln!("start failed: {e}");

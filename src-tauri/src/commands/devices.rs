@@ -116,7 +116,11 @@ pub async fn create_device(app: AppHandle, req: CreateDeviceRequest) -> Result<I
 /// with its own writable Android `/data`. Stored with `engine_type = "microvm"`
 /// and `avd_name` holding the VM id.
 #[tauri::command]
-pub async fn create_microvm_instance(app: AppHandle, name: String) -> Result<Instance> {
+pub async fn create_microvm_instance(
+    app: AppHandle,
+    name: String,
+    ram_mb: Option<u32>,
+) -> Result<Instance> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         if !container_android::available() {
@@ -146,10 +150,10 @@ pub async fn create_microvm_instance(app: AppHandle, name: String) -> Result<Ins
             resolution_width: 1024,
             resolution_height: 608,
             dpi: 220,
-            // The VZ VM allocation; Android inside shares much of it. Far below
-            // a full emulator's ~2.6 GB.
-            ram_mb: 4096,
-            cpu_cores: 4,
+            // The VZ VM allocation (clamped at boot). Default 2 GB keeps the
+            // host footprint down so many instances fit.
+            ram_mb: ram_mb.unwrap_or(2048).clamp(1536, 8192) as i64,
+            cpu_cores: 2,
         })?;
         emit_changed(&app);
         Ok(instance)
@@ -182,9 +186,10 @@ pub async fn start_instance(app: AppHandle, id: String) -> Result<Instance> {
             let app2 = app.clone();
             let id2 = id.clone();
             let vm_id = inst.avd_name.clone();
+            let mem_mb = inst.ram_mb.max(1536) as u64;
             std::thread::spawn(move || {
                 let state = app2.state::<AppState>();
-                let update = match container_android::start(&vm_id) {
+                let update = match container_android::start(&vm_id, mem_mb) {
                     Ok(vm) => {
                         // Reapply the stored proxy now that adb is up.
                         if let Some(ep) = &vm.adb_endpoint {
@@ -786,7 +791,7 @@ pub fn ensure_sample_device(db: &crate::core::db::Db) -> Result<Option<Instance>
             resolution_width: 1080,
             resolution_height: 1920,
             dpi: 420,
-            ram_mb: 4096,
+            ram_mb: 2048,
             cpu_cores: 4,
         },
     )?;
@@ -806,7 +811,7 @@ pub fn ensure_sample_device(db: &crate::core::db::Db) -> Result<Option<Instance>
         resolution_width: 1080,
         resolution_height: 1920,
         dpi: 420,
-        ram_mb: 4096,
+        ram_mb: 2048,
         cpu_cores: 4,
     })?;
     db.update_setting("sample_device_created", "true")?;

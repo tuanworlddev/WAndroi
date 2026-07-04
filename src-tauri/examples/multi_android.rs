@@ -39,7 +39,7 @@ fn main() {
         print!("clone+boot {id} … ");
         let t0 = Instant::now();
         container_android::clone_base_rootfs(id).expect("clone");
-        match container_android::start(id) {
+        match container_android::start(id, 2048) {
             Ok(vm) => {
                 let ep = vm.adb_endpoint.clone().unwrap_or_default();
                 let rel = String::from_utf8_lossy(

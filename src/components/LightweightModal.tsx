@@ -21,6 +21,7 @@ export default function LightweightModal({ onClose }: { onClose: () => void }) {
   const [available, setAvailable] = useState<boolean | null>(null);
   const [provisioned, setProvisioned] = useState<boolean | null>(null);
   const [name, setName] = useState("Light Device");
+  const [ramGb, setRamGb] = useState(2);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ pct: number; msg: string } | null>(
     null,
@@ -63,7 +64,7 @@ export default function LightweightModal({ onClose }: { onClose: () => void }) {
   const create = async () => {
     setBusy(true);
     try {
-      await createMicrovmInstance(name.trim() || "Light Device");
+      await createMicrovmInstance(name.trim() || "Light Device", ramGb * 1024);
       notify("success", `Created lightweight instance "${name.trim()}"`);
       onClose();
     } catch (e) {
@@ -147,6 +148,24 @@ export default function LightweightModal({ onClose }: { onClose: () => void }) {
                 onChange={(e) => setName(e.target.value)}
                 autoFocus
               />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-gray-600 dark:text-gray-300">
+                RAM: {ramGb} GB
+              </span>
+              <input
+                type="range"
+                min={2}
+                max={6}
+                step={1}
+                value={ramGb}
+                onChange={(e) => setRamGb(Number(e.target.value))}
+                className="w-full accent-emerald-600"
+              />
+              <span className="text-xs text-gray-400">
+                Capped per instance; 2 GB fits Android 13 and lets the most run
+                at once. Storage is the shared 16 GB base image (not per-device).
+              </span>
             </label>
             <div className="flex justify-end gap-2">
               <Button onClick={onClose} disabled={busy}>

@@ -68,7 +68,7 @@ export default function CreateDeviceModal({
   const [width, setWidth] = useState(1080);
   const [height, setHeight] = useState(1920);
   const [dpi, setDpi] = useState(420);
-  const [ramGb, setRamGb] = useState(4);
+  const [ramGb, setRamGb] = useState(2);
   const [cores, setCores] = useState(4);
 
   const [creating, setCreating] = useState(false);

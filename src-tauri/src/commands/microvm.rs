@@ -67,7 +67,7 @@ pub async fn microvm_start_android(app: AppHandle, id: String) -> Result<Android
         if !microvm::available() {
             return Err(Error::Other("microVM engine unavailable".into()));
         }
-        let vm = container_android::start(&id)?;
+        let vm = container_android::start(&id, 2048)?;
         let _ = app.emit("microvm-changed", ());
         Ok(vm)
     })

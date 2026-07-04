@@ -43,7 +43,7 @@ fn main() {
     for id in ids {
         container_android::clone_base_rootfs(id).expect("clone");
         print!("booting {id} … ");
-        match container_android::start(id) {
+        match container_android::start(id, 2048) {
             Ok(vm) if vm.android_ready => {
                 let ep = vm.adb_endpoint.clone().unwrap();
                 println!("ready {ep}");
