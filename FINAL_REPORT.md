@@ -15,6 +15,7 @@ a DMG and run Android; no Android SDK, no Java, no external dependencies.
 - [x] **API 33+ arm64 Google Play images** — live catalog parsed from Google's `sys-img2-3.xml` with an offline static fallback; checksum-verified downloads
 - [x] **"SDK not found" is impossible** — and so is the `target=android-0` HVF boot bug: AVDs are generated in pure Rust with correct metadata by construction (avdmanager, sdkmanager and the JVM are gone)
 - [x] Google Play manual login, APK install, app management, file transfer, screenshots, limited recording, key macros, multi-instance with resource alerts, dark mode — all carried over from v0.1 on the internal runtime
+- [x] **First-run experience** — full-screen "Setting up WAndroid" progress screen during the automatic install, then straight to a Dashboard that already contains a ready-to-start sample device "My Device" (4 GB RAM · 4 cores · 1080×1920, created exactly once)
 
 ## Verification performed
 
@@ -23,7 +24,7 @@ a DMG and run Android; no Android SDK, no Java, no external dependencies.
 | `cargo test --lib` | 24 passed / 0 failed |
 | `cargo clippy --all-targets` | 0 warnings |
 | `tsc` / `eslint` / `prettier` / `vite build` | clean |
-| `cargo run --example smoke` (self-contained) | **17/17 PASS** |
+| `cargo run --example smoke` (self-contained) | **20/20 PASS** (incl. sample-device create/idempotency) |
 | `npm run tauri build` (9.4 GB payload) | exit 0 → 2.47 GB DMG |
 | Packaged .app first-run (clean data dir) | auto-setup in ~39 s, adb live |
 
