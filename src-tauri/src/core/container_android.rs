@@ -221,22 +221,37 @@ pub fn start(id: &str) -> Result<AndroidVm> {
     cfg.initrd = initrd;
     cfg.rootfs = Some(rootfs);
     cfg.cmdline = "console=hvc0".into();
-    microvm::start(&cfg)?;
 
-    // Android first boot to boot_completed + adb exposure takes longer than a
-    // plain Linux guest; the watcher flips booted on "=== START_DONE ===".
-    let vm = microvm::wait_booted(id, 240)?;
-    let endpoint = vm.guest_ip.as_ref().map(|ip| format!("{ip}:5555"));
-    let android_ready = match &endpoint {
-        Some(ep) => adb_connect(ep).is_ok(),
-        None => false,
-    };
-    Ok(AndroidVm {
-        id: id.into(),
-        vm,
-        adb_endpoint: endpoint,
-        android_ready,
-    })
+    // Boot with retries — a rare kernel panic or a slow first boot can miss the
+    // window; a fresh VM almost always succeeds on the next try.
+    const ATTEMPTS: u32 = 3;
+    let mut last: Option<Error> = None;
+    for attempt in 1..=ATTEMPTS {
+        microvm::start(&cfg)?;
+        // Android first boot to boot_completed + adb exposure takes longer than
+        // a plain Linux guest; the watcher flips booted on "=== START_DONE ===".
+        match microvm::wait_booted(id, 240) {
+            Ok(vm) => {
+                let endpoint = vm.guest_ip.as_ref().map(|ip| format!("{ip}:5555"));
+                let android_ready = match &endpoint {
+                    Some(ep) => adb_connect(ep).is_ok(),
+                    None => false,
+                };
+                return Ok(AndroidVm {
+                    id: id.into(),
+                    vm,
+                    adb_endpoint: endpoint,
+                    android_ready,
+                });
+            }
+            Err(e) => {
+                log::warn!(target: "microvm", "Android VM {id} boot attempt {attempt}/{ATTEMPTS} failed: {e}");
+                microvm::stop(id);
+                last = Some(e);
+            }
+        }
+    }
+    Err(last.unwrap_or_else(|| Error::Other("Android VM failed to boot".into())))
 }
 
 /// Shell-quote a path for embedding in an `sh -c` pipeline.

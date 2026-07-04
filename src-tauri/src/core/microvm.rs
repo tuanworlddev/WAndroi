@@ -428,6 +428,15 @@ pub fn wait_booted(id: &str, timeout_secs: u64) -> Result<VmStatus> {
     }
 }
 
+/// Stop every running microVM (app-exit cleanup — VZ VMs are child processes
+/// that must be powered off so they don't linger).
+pub fn stop_all() {
+    let ids: Vec<String> = registry().lock().unwrap().keys().cloned().collect();
+    for id in ids {
+        stop(&id);
+    }
+}
+
 pub fn stop(id: &str) {
     if let Some(h) = registry().lock().unwrap().remove(id) {
         h.stop.store(true, Ordering::Relaxed);

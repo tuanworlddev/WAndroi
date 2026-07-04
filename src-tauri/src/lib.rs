@@ -89,6 +89,13 @@ pub fn run() {
             commands::logs::read_log_tail,
             commands::logs::export_logs,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, event| {
+            // Power off any running microVMs so VZ child processes don't linger
+            // after the app quits.
+            if let tauri::RunEvent::ExitRequested { .. } = event {
+                crate::core::microvm::stop_all();
+            }
+        });
 }

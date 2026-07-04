@@ -356,7 +356,9 @@ pub async fn stop_all_instances(app: AppHandle) -> Result<()> {
         let state = app.state::<AppState>();
         for inst in state.db.list_instances()? {
             if inst.status == "running" || inst.status == "booting" {
-                if let Some(serial) = &inst.adb_serial {
+                if inst.engine_type == "microvm" {
+                    container_android::stop(&inst.avd_name);
+                } else if let Some(serial) = &inst.adb_serial {
                     let _ = state.adb()?.emu_kill(serial);
                 }
                 let _ = state.db.update_instance(
