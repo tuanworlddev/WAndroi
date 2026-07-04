@@ -195,6 +195,22 @@ export const microvmStart = (id: string, memoryMb: number) =>
 export const microvmStop = (id: string) => invoke<void>("microvm_stop", { id });
 export const microvmHostFreeMb = () => invoke<number>("microvm_host_free_mb");
 
+export interface AndroidVm {
+  id: string;
+  vm: VmStatus;
+  adb_endpoint: string | null;
+  android_ready: boolean;
+}
+/** Real Android in a microVM: binder kernel + VZ engine present. */
+export const microvmAndroidAvailable = () =>
+  invoke<boolean>("microvm_android_available");
+/** Whether this id has a provisioned Android rootfs (Debian+Waydroid+image). */
+export const microvmAndroidProvisioned = (id: string) =>
+  invoke<boolean>("microvm_android_provisioned", { id });
+/** Boot real Android 13 in the VM and attach adb-over-TCP (~30 s). */
+export const microvmStartAndroid = (id: string) =>
+  invoke<AndroidVm>("microvm_start_android", { id });
+
 // ---- Embedded display / scrcpy streaming (V1.1) ----
 
 export interface StreamStats {

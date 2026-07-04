@@ -12,3 +12,10 @@ src-tauri/resources/vz/android-rootfs.img
 src-tauri/resources/vz/android-initramfs.gz
 src-tauri/resources/vz/builder.gz
 src-tauri/resources/vz/build.log
+src-tauri/resources/vz/guest-kernel-android
+src-tauri/resources/vz/kbuild-out.img
+src-tauri/resources/vz/kbuild.gz
+src-tauri/resources/vz/kbuild.log
+src-tauri/resources/vz/build-kernel-android.out
+src-tauri/resources/vz/kbuild.log
+src-tauri/resources/vz/kbuild-out.img

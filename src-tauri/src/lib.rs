@@ -80,6 +80,8 @@ pub fn run() {
             commands::microvm::microvm_start,
             commands::microvm::microvm_stop,
             commands::microvm::microvm_start_android,
+            commands::microvm::microvm_android_available,
+            commands::microvm::microvm_android_provisioned,
             commands::microvm::microvm_host_free_mb,
             commands::logs::read_log_tail,
             commands::logs::export_logs,

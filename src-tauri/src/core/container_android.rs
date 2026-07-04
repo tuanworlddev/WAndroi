@@ -15,12 +15,34 @@
 //! that `waydroid init` downloads. `provision_script()` is the exact guest
 //! setup; it runs once the guest rootfs is a Waydroid-capable distro.
 
+use std::path::{Path, PathBuf};
+
 use serde::Serialize;
 
 use super::error::{Error, Result};
 use super::exec;
 use super::microvm::{self, VmConfig, VmStatus};
 use super::paths;
+
+/// The initramfs `/init` that **`switch_root`s** into the provisioned Debian +
+/// Waydroid rootfs and runs `android-start.sh` as PID 1. Running Waydroid at
+/// the real root (NOT inside a chroot) is what makes LXC's `pivot_root` land
+/// Android's container root at `/` so zygote's boot-jar FD allowlist passes
+/// (a chroot wrapper strands Android at `/mnt` → "Not allowlisted core-oj.jar").
+/// Networking is brought up here because the Debian rootfs has no udhcpc; the
+/// interface IP is kernel state and survives switch_root.
+const SWITCH_ROOT_INIT: &str = r#"#!/bin/sh
+mount -t proc none /proc; mount -t sysfs none /sys; mount -t devtmpfs none /dev 2>/dev/null
+ip link set lo up; IF=$(ls /sys/class/net | grep -v lo | head -1); ip link set $IF up
+udhcpc -i $IF -q -n -t 10 2>/dev/null
+mkdir -p /mnt
+mount -o rw /dev/vda /mnt || { echo SWROOT_MOUNT_FAIL; exec sh; }
+printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /mnt/etc/resolv.conf
+cp /android-start.sh /mnt/android-start.sh 2>/dev/null; chmod +x /mnt/android-start.sh
+cp /adbkey.pub /mnt/adbkey.pub 2>/dev/null
+[ -e /mnt/dev/console ] || mknod /mnt/dev/console c 5 1 2>/dev/null
+exec switch_root /mnt /android-start.sh
+"#;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AndroidVm {
@@ -36,12 +58,16 @@ pub struct AndroidVm {
 /// below the ~2.6 GB/instance of a full emulator because the kernel and much
 /// of the runtime are shared inside one VM.
 pub fn recommended_config(id: &str) -> Result<VmConfig> {
-    let mut cfg = VmConfig::linux(id, 2048)?;
-    cfg.cpu_count = 4;
+    // Android needs the binder-enabled kernel (built-in binder/binderfs/ext4).
+    let mut cfg = VmConfig::android(id, 2048)?;
     // A persistent rootfs backs Waydroid + the downloaded Android image.
     cfg.rootfs = Some(microvm::ensure_rootfs(&cfg, 12)?);
-    cfg.cmdline = "console=hvc0 quiet".into();
     Ok(cfg)
+}
+
+/// Whether Android-in-microVM can run here (binder kernel + engine present).
+pub fn available() -> bool {
+    microvm::available() && microvm::android_kernel_available()
 }
 
 /// Connect the host adb server to a VM's Android over TCP. Reuses the bundled
@@ -68,16 +94,104 @@ pub fn adb_disconnect(endpoint: &str) -> Result<()> {
     Ok(())
 }
 
-/// Start the Linux microVM for an Android instance and wait until it has an
-/// IP. Android itself (Waydroid) is started by the guest once its rootfs is
-/// provisioned; `android_ready` reflects whether adb reaches it.
-pub fn start(id: &str) -> Result<AndroidVm> {
-    let cfg = recommended_config(id)?;
-    microvm::start(&cfg)?;
-    let vm = microvm::wait_booted(id, 90)?;
-    let endpoint = vm.guest_ip.as_ref().map(|ip| format!("{ip}:5555"));
+/// The host's adb public key (`~/.android/adbkey.pub`), generated via the
+/// bundled adb if absent. Injected into the VM's `/data/misc/adb/adb_keys` so
+/// adbd authorizes the host without an on-screen "Allow" tap (ro.adb.secure=1).
+pub fn host_adb_key() -> Result<PathBuf> {
+    let home = std::env::var("HOME").map_err(|_| Error::Other("HOME not set".into()))?;
+    let pubkey = PathBuf::from(&home).join(".android/adbkey.pub");
+    if !pubkey.is_file() {
+        let adb = paths::adb_bin();
+        let key = format!("{home}/.android/adbkey");
+        let _ = exec::run(&adb.to_string_lossy(), &["keygen", &key], None);
+    }
+    if pubkey.is_file() {
+        Ok(pubkey)
+    } else {
+        Err(Error::Other("could not obtain host adb key".into()))
+    }
+}
 
-    // Try to attach adb if the guest already exposes Android over TCP.
+/// Build the switch_root Android initramfs into `vm_dir` (base busybox
+/// initramfs + [`SWITCH_ROOT_INIT`] + `android-start.sh` + the host adb key).
+pub fn build_android_initrd(vm_dir: &Path) -> Result<PathBuf> {
+    std::fs::create_dir_all(vm_dir)?;
+    let (_, base) = microvm::bundled_guest()?;
+    let android_start = microvm::vz_resource("android-start.sh")
+        .ok_or_else(|| Error::Other("resources/vz/android-start.sh is missing".into()))?;
+    let adb_key = host_adb_key()?;
+
+    let work = vm_dir.join("initrd-build");
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work)?;
+    sh(&format!(
+        "gzip -dc {b} | ( cd {w} && cpio -id 2>/dev/null )",
+        b = shq(&base),
+        w = shq(&work),
+    ))?;
+    std::fs::write(work.join("init"), SWITCH_ROOT_INIT)?;
+    set_exec(&work.join("init"))?;
+    std::fs::copy(&android_start, work.join("android-start.sh"))?;
+    set_exec(&work.join("android-start.sh"))?;
+    std::fs::copy(&adb_key, work.join("adbkey.pub"))?;
+
+    let out = vm_dir.join("android-initrd.gz");
+    sh(&format!(
+        "( cd {w} && find . | cpio -o -H newc 2>/dev/null | gzip -9 ) > {o}",
+        w = shq(&work),
+        o = shq(&out),
+    ))?;
+    let _ = std::fs::remove_dir_all(&work);
+    if !out.is_file() || std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0) == 0 {
+        return Err(Error::Other("Android initramfs build produced no output".into()));
+    }
+    Ok(out)
+}
+
+/// Path to the provisioned Android rootfs image for `id`, if it exists and is
+/// marked provisioned (a `.provisioned` sibling). Provisioning (debootstrap +
+/// Waydroid + `waydroid init` downloading the Android image) is the one-time
+/// pipeline in `resources/vz/{build-android-guest.sh, guest-init-android.sh}`.
+pub fn provisioned_rootfs(id: &str) -> Option<PathBuf> {
+    let dir = microvm::microvm_dir().join(id);
+    let img = dir.join("android-rootfs.img");
+    let marker = dir.join(".provisioned");
+    (img.is_file() && marker.is_file()).then_some(img)
+}
+
+/// Start a real-Android microVM for `id`: boots the binder kernel with the
+/// switch_root initramfs against the provisioned rootfs, waits for Android to
+/// reach `boot_completed` (the guest prints `=== START_DONE ===`), then
+/// connects the host adb to it over TCP. Errors clearly if the binder kernel or
+/// a provisioned rootfs is missing.
+pub fn start(id: &str) -> Result<AndroidVm> {
+    if !microvm::android_kernel_available() {
+        return Err(Error::Other(
+            "the binder-enabled Android kernel is not built — run \
+             src-tauri/resources/vz/build-kernel-android.sh"
+                .into(),
+        ));
+    }
+    let rootfs = provisioned_rootfs(id).ok_or_else(|| {
+        Error::Other(format!(
+            "Android rootfs for '{id}' is not provisioned — run the one-time \
+             provisioning (resources/vz/build-android-guest.sh) to create \
+             android-rootfs.img (debootstrap + Waydroid + Android image)"
+        ))
+    })?;
+    let vm_dir = microvm::microvm_dir().join(id);
+    let initrd = build_android_initrd(&vm_dir)?;
+
+    let mut cfg = VmConfig::android(id, 4096)?;
+    cfg.initrd = initrd;
+    cfg.rootfs = Some(rootfs);
+    cfg.cmdline = "console=hvc0".into();
+    microvm::start(&cfg)?;
+
+    // Android first boot to boot_completed + adb exposure takes longer than a
+    // plain Linux guest; the watcher flips booted on "=== START_DONE ===".
+    let vm = microvm::wait_booted(id, 240)?;
+    let endpoint = vm.guest_ip.as_ref().map(|ip| format!("{ip}:5555"));
     let android_ready = match &endpoint {
         Some(ep) => adb_connect(ep).is_ok(),
         None => false,
@@ -88,6 +202,33 @@ pub fn start(id: &str) -> Result<AndroidVm> {
         adb_endpoint: endpoint,
         android_ready,
     })
+}
+
+/// Shell-quote a path for embedding in an `sh -c` pipeline.
+fn shq(p: &Path) -> String {
+    format!("'{}'", p.to_string_lossy().replace('\'', "'\\''"))
+}
+
+/// Run a shell pipeline, erroring on non-zero exit.
+fn sh(script: &str) -> Result<()> {
+    let status = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(script)
+        .status()
+        .map_err(|e| Error::Other(format!("sh: {e}")))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(Error::Other(format!("shell step failed: {script}")))
+    }
+}
+
+fn set_exec(p: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut perm = std::fs::metadata(p)?.permissions();
+    perm.set_mode(0o755);
+    std::fs::set_permissions(p, perm)?;
+    Ok(())
 }
 
 pub fn stop(id: &str) {
@@ -115,22 +256,44 @@ pub fn status(id: &str) -> Option<AndroidVm> {
 /// the VM (over vsock/ssh) when the rootfs is a Waydroid-capable distro. Kept
 /// here as the executable spec of the v2.0 Android layer.
 pub fn provision_script() -> &'static str {
+    // This is the sequence proven live in the v2.0 bring-up (each line here
+    // corresponds to a gate that was hit and cleared). The non-obvious parts:
+    //   * The binder KERNEL (not a module) must provide binder/binderfs — the
+    //     bundled `guest-kernel-android` does (CONFIG_ANDROID_BINDER_IPC=y).
+    //   * Waydroid's container manager talks over the D-Bus SYSTEM bus, so a
+    //     `dbus-daemon --system` must be running before `waydroid container
+    //     start` — without it the manager dies with FileNotFound on
+    //     /run/dbus/system_bus_socket.
+    //   * `waydroid-net.sh` creates a `waydroid0` bridge and iptables NAT, so
+    //     the kernel needs BRIDGE + IP_NF_IPTABLES/NAT/MASQUERADE built-in
+    //     (else `ip link add type bridge` → "Unknown device type").
+    //   * A headless Wayland compositor (weston --backend=headless) gives the
+    //     session a wayland socket so Android boots without a display.
     r#"#!/bin/sh
-set -e
-# Waydroid needs a glibc distro with LXC + a binder/ashmem-capable kernel.
-# On a Debian/Ubuntu guest rootfs:
+set +e
+export DEBIAN_FRONTEND=noninteractive
+# 1. Waydroid + LXC + a headless compositor on a Debian/Ubuntu glibc rootfs.
 apt-get update
-apt-get install -y curl ca-certificates lxc python3 wget
-# Install Waydroid from its official repo.
+apt-get install -y curl ca-certificates lxc python3 dbus dbus-x11 weston seatd iptables
 curl -s https://repo.waydro.id | bash
 apt-get install -y waydroid
-# Download the Android image (GAPPS-free by default) and start the session.
+# 2. Android image (GAPPS-free VANILLA).
 waydroid init -s VANILLA
-systemctl enable --now waydroid-container || waydroid container start &
-# Expose Android's adbd over TCP for the host to connect.
-waydroid shell -- setprop service.adb.tcp.port 5555 || true
-waydroid shell -- stop adbd || true
-waydroid shell -- start adbd || true
+# 3. D-Bus system bus — the container manager registers id.waydro.Container.
+mkdir -p /run/dbus /var/lib/dbus; dbus-uuidgen > /var/lib/dbus/machine-id
+dbus-daemon --system --fork
+# 4. Container manager (needs binder kernel + bridge/netfilter built-in).
+waydroid container start &
+# 5. Headless Wayland session so Android boots without a display.
+export XDG_RUNTIME_DIR=/run/user/0; mkdir -p $XDG_RUNTIME_DIR; chmod 700 $XDG_RUNTIME_DIR
+seatd & sleep 2
+weston --backend=headless-backend.so --socket=wayland-0 --idle-time=0 &
+eval "$(dbus-launch --sh-syntax)"
+WAYLAND_DISPLAY=wayland-0 waydroid session start &
+# 6. Wait for Android, expose adbd over TCP for the host.
+until [ "$(waydroid shell -- getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 3; done
+waydroid shell -- setprop service.adb.tcp.port 5555
+waydroid shell -- stop adbd; waydroid shell -- start adbd
 echo "WAYDROID_READY"
 "#
 }
@@ -156,5 +319,20 @@ mod tests {
         let s = provision_script();
         assert!(s.contains("waydroid init"));
         assert!(s.contains("service.adb.tcp.port"));
+    }
+
+    #[test]
+    fn switch_root_init_avoids_chroot() {
+        // The winning boot path must switch_root (not chroot) or LXC's
+        // pivot_root strands Android at /mnt → zygote "Not allowlisted".
+        assert!(SWITCH_ROOT_INIT.contains("switch_root"));
+        assert!(!SWITCH_ROOT_INIT.contains("chroot"));
+        assert!(SWITCH_ROOT_INIT.contains("android-start.sh"));
+    }
+
+    #[test]
+    fn unprovisioned_rootfs_is_none() {
+        // A random id has no provisioned image → start() would error clearly.
+        assert!(provisioned_rootfs("definitely-not-provisioned-xyz").is_none());
     }
 }

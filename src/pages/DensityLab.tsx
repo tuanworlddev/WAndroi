@@ -1,15 +1,18 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Boxes, Play, Square, Cpu, Zap } from "lucide-react";
+import { Boxes, Play, Square, Cpu, Zap, Smartphone } from "lucide-react";
 import {
   microvmAvailable,
   microvmList,
   microvmStart,
   microvmStop,
   microvmHostFreeMb,
+  microvmAndroidAvailable,
+  microvmStartAndroid,
   errorMessage,
   notify,
   type VmStatus,
+  type AndroidVm,
 } from "../api";
 import { Card, Button, EmptyState, Spinner } from "../components/ui";
 
@@ -25,6 +28,9 @@ export default function DensityLab() {
   const [freeMb, setFreeMb] = useState<number | null>(null);
   const [ram, setRam] = useState(1024);
   const [busy, setBusy] = useState(false);
+  const [androidAvailable, setAndroidAvailable] = useState(false);
+  const [androidBusy, setAndroidBusy] = useState(false);
+  const [androidVm, setAndroidVm] = useState<AndroidVm | null>(null);
 
   const refresh = () => {
     microvmList()
@@ -39,6 +45,9 @@ export default function DensityLab() {
     microvmAvailable()
       .then(setAvailable)
       .catch(() => setAvailable(false));
+    microvmAndroidAvailable()
+      .then(setAndroidAvailable)
+      .catch(() => setAndroidAvailable(false));
     refresh();
     const unlisten = listen("microvm-changed", refresh);
     const t = setInterval(refresh, 3000);
@@ -67,6 +76,27 @@ export default function DensityLab() {
       notify("error", errorMessage(e));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const startAndroid = async () => {
+    setAndroidBusy(true);
+    try {
+      const vm = await microvmStartAndroid("android-1");
+      setAndroidVm(vm);
+      if (vm.android_ready && vm.adb_endpoint) {
+        notify("success", `Android booted — adb attached at ${vm.adb_endpoint}`);
+      } else {
+        notify(
+          "info",
+          "Android VM started; adb not yet reachable (rootfs may need provisioning)",
+        );
+      }
+      refresh();
+    } catch (e) {
+      notify("error", errorMessage(e));
+    } finally {
+      setAndroidBusy(false);
     }
   };
 
@@ -182,12 +212,49 @@ export default function DensityLab() {
         )}
       </Card>
 
-      <p className="text-xs text-gray-400">
-        Android-in-microVM (Waydroid) needs a provisioned guest rootfs — the
-        setup is documented and the host bridge (adb-over-TCP) is in place, so a
-        VM's Android will appear as an ordinary device across the app. See
-        docs/research/containerized-android-microvm.md.
-      </p>
+      <Card>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Smartphone className="h-4 w-4 text-emerald-600" />
+            <div>
+              <div className="text-sm font-medium">Real Android in a microVM</div>
+              <div className="text-xs text-gray-500">
+                Boots Android 13 (Waydroid) on the bundled binder kernel and
+                attaches adb-over-TCP — the VM's Android then appears as an
+                ordinary device across the app.
+              </div>
+            </div>
+          </div>
+          <Button
+            onClick={startAndroid}
+            disabled={!androidAvailable || androidBusy}
+            title={
+              androidAvailable
+                ? "Boot real Android 13 in a microVM"
+                : "Requires the binder kernel (build-kernel-android.sh)"
+            }
+          >
+            {androidBusy ? <Spinner /> : <Smartphone className="h-4 w-4" />}
+            {androidBusy ? "Booting Android…" : "Launch Android"}
+          </Button>
+        </div>
+        {androidVm?.adb_endpoint && (
+          <div className="mt-3 rounded-md bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+            {androidVm.android_ready ? "✓ adb attached" : "started"} at{" "}
+            <code>{androidVm.adb_endpoint}</code>
+            {androidVm.android_ready &&
+              " — open the device to use apps, files and the embedded display."}
+          </div>
+        )}
+        {!androidAvailable && (
+          <p className="mt-3 text-xs text-gray-400">
+            The binder-enabled kernel isn't bundled in this build. Build it with{" "}
+            <code>resources/vz/build-kernel-android.sh</code> and provision a
+            rootfs (Debian + Waydroid + Android image) — see
+            docs/research/containerized-android-microvm.md.
+          </p>
+        )}
+      </Card>
     </div>
   );
 }

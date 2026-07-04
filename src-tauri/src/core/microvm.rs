@@ -44,7 +44,7 @@ pub struct VmConfig {
 }
 
 impl VmConfig {
-    /// A default Linux microVM using the bundled guest assets.
+    /// A default Linux microVM using the bundled base guest assets.
     pub fn linux(id: &str, memory_mb: u64) -> Result<Self> {
         let (kernel, initrd) = bundled_guest()?;
         Ok(Self {
@@ -57,6 +57,39 @@ impl VmConfig {
             cmdline: "console=hvc0 quiet".into(),
         })
     }
+
+    /// An Android-capable microVM: uses the binder-enabled kernel
+    /// (`guest-kernel-android`, built by build-guest with
+    /// CONFIG_ANDROID_BINDER_IPC/BINDERFS/EXT4/OVERLAY/VIRTIO built-in). Falls
+    /// back to the base kernel with a clear error if the Android kernel isn't
+    /// built yet.
+    pub fn android(id: &str, memory_mb: u64) -> Result<Self> {
+        let kernel = resource("guest-kernel-android").ok_or_else(|| {
+            Error::Other(
+                "the binder-enabled Android kernel is not built — run \
+                 src-tauri/resources/vz/build-guest.sh (it compiles a kernel \
+                 with CONFIG_ANDROID_BINDER_IPC built in)"
+                    .into(),
+            )
+        })?;
+        let initrd = resource("guest-initramfs-android.gz")
+            .or_else(|| resource("guest-initramfs.gz"))
+            .ok_or_else(|| Error::Other("Android guest initramfs missing".into()))?;
+        Ok(Self {
+            id: id.into(),
+            cpu_count: 4,
+            memory_mb,
+            kernel_image: kernel,
+            initrd,
+            rootfs: None,
+            cmdline: "console=hvc0 quiet".into(),
+        })
+    }
+}
+
+/// Whether the binder-enabled Android kernel is bundled.
+pub fn android_kernel_available() -> bool {
+    resource("guest-kernel-android").is_some()
 }
 
 /// Live state of a running microVM.
@@ -104,6 +137,12 @@ pub fn bundled_guest() -> Result<(PathBuf, PathBuf)> {
                 .into(),
         )),
     }
+}
+
+/// Public accessor for a bundled `resources/vz/<name>` file (used by
+/// `container_android` to locate `android-start.sh` etc.).
+pub fn vz_resource(name: &str) -> Option<PathBuf> {
+    resource(name)
 }
 
 fn resource(name: &str) -> Option<PathBuf> {
@@ -294,7 +333,14 @@ fn watch_console(handle: &VmHandle) {
                 if let Some(ip) = parse_guest_ip(&line) {
                     *handle.guest_ip.lock().unwrap() = Some(ip);
                 }
-                if line.contains("=== READY ===") {
+                // The Linux guest prints "GUEST_IP=x"; the Android guest
+                // (android-start.sh) prints "GUEST_IP=" and "ANDROID_ADB=x:5555".
+                if let Some(ip) = parse_marker_ip(&line) {
+                    *handle.guest_ip.lock().unwrap() = Some(ip);
+                }
+                // Ready when the base guest prints READY or the Android guest
+                // finishes its startup (START_DONE, after boot_completed).
+                if line.contains("=== READY ===") || line.contains("=== START_DONE ===") {
                     handle.booted.store(true, Ordering::Relaxed);
                     log::info!(
                         target: "microvm",
@@ -322,6 +368,20 @@ pub fn parse_guest_ip(line: &str) -> Option<String> {
     let ok = addr.split('.').count() == 4
         && addr.split('.').all(|o| o.parse::<u8>().is_ok())
         && !addr.starts_with("127.");
+    ok.then(|| addr.to_string())
+}
+
+/// Extract the guest IP from an explicit marker line the guest init prints:
+/// `GUEST_IP=192.168.64.x` or `ANDROID_ADB=192.168.64.x:5555`.
+pub fn parse_marker_ip(line: &str) -> Option<String> {
+    let val = line
+        .strip_prefix("GUEST_IP=")
+        .or_else(|| line.strip_prefix("ANDROID_ADB="))?;
+    let addr = val.trim().split(':').next()?.trim();
+    let ok = !addr.is_empty()
+        && !addr.starts_with("127.")
+        && addr.split('.').count() == 4
+        && addr.split('.').all(|o| o.parse::<u8>().is_ok());
     ok.then(|| addr.to_string())
 }
 
@@ -442,6 +502,21 @@ mod tests {
         );
         assert_eq!(parse_guest_ip("    inet 127.0.0.1/8 scope host lo"), None);
         assert_eq!(parse_guest_ip("no inet here"), None);
+    }
+
+    #[test]
+    fn parses_marker_ip() {
+        assert_eq!(
+            parse_marker_ip("GUEST_IP=192.168.64.7"),
+            Some("192.168.64.7".into())
+        );
+        assert_eq!(
+            parse_marker_ip("ANDROID_ADB=192.168.64.55:5555"),
+            Some("192.168.64.55".into())
+        );
+        assert_eq!(parse_marker_ip("GUEST_IP="), None);
+        assert_eq!(parse_marker_ip("GUEST_IP=127.0.0.1"), None);
+        assert_eq!(parse_marker_ip("unrelated line"), None);
     }
 
     #[test]

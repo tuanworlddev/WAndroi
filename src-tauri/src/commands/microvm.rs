@@ -74,6 +74,21 @@ pub async fn microvm_start_android(app: AppHandle, id: String) -> Result<Android
     .map_err(|e| Error::Other(e.to_string()))?
 }
 
+/// Whether this build can run REAL Android in a microVM (binder kernel + VZ
+/// engine present). The UI gates the "Launch Android" affordance on this.
+#[tauri::command]
+pub fn microvm_android_available() -> bool {
+    container_android::available()
+}
+
+/// Whether `id` has a provisioned Android rootfs (Debian + Waydroid + the
+/// downloaded Android image). If false, the UI should offer provisioning
+/// instead of launch.
+#[tauri::command]
+pub fn microvm_android_provisioned(id: String) -> bool {
+    container_android::provisioned_rootfs(&id).is_some()
+}
+
 /// Host memory pressure so the UI can show how many VMs still fit.
 #[tauri::command]
 pub fn microvm_host_free_mb() -> u64 {

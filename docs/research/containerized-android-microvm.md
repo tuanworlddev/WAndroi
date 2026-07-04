@@ -28,49 +28,109 @@ Verified live (both via the Rust module and the packaged .app):
 microVM **boots in ~1.8 s**, gets a **NAT IP (192.168.64.x) with internet**,
 costs **~177–253 MB host RAM**. 44 unit tests, 0 clippy warnings.
 
-Not yet shipped (the honest Android-layer gap): a guest **rootfs with
-Waydroid + an Android image**. The remaining pipeline is captured in
-`resources/vz/build-android-guest.sh` (executable spec) and was driven far
-enough to map every gate precisely — but it is a multi-hour, multi-step
-build, not a one-shot, and it is **not yet verified end-to-end**.
+### Approach (b) — binder-enabled kernel: ✅ VERIFIED
 
-### Android-layer gates — measured progress and remaining work
+Rather than build binder as an out-of-tree module in the guest (which chained
+several build gates — see below), we **built the kernel itself** with binder
+compiled in. Result, boot-probed live under VZ:
 
-Driven live inside a builder microVM (~9 boot cycles). What CLEARED:
+```
+PROBE_UNAME=6.12.16
+BINDER_KERNEL_OK              # binder in /proc/filesystems
+BINDERFS_MOUNT_OK devices=binder
+EXT4_BUILTIN_OK
+OVERLAY_BUILTIN_OK
+```
 
-- ✅ **Networking + apk** work in the guest (repos reachable, packages install).
-- ✅ **The binder gate is real and addressable**: the bundled Alpine virt
-  kernel has no binder/ashmem/binderfs and no `CONFIG_ANDROID` (probed live).
-  But installing the matching `linux-virt` + `linux-virt-dev` packages gives
-  a kernel whose **headers build dir is present** (6.12.94-0-virt), and
-  compilation of the out-of-tree `anbox-modules` binder starts (CC runs) —
-  so binder is buildable in principle for this kernel line.
+- ARM64 Linux **6.12.16** with `CONFIG_ANDROID_BINDER_IPC` + `ANDROID_BINDERFS`
+  + `EXT4_FS` + `OVERLAY_FS` + all `VIRTIO` **built-in (=y)**.
+- Bundled as `resources/vz/guest-kernel-android` (38.5 MB); wired into
+  `VmConfig::android()` / `container_android::available()`.
+- Reproducible via `resources/vz/build-kernel-android.sh` (builds inside a
+  builder microVM, ships the raw ARM64 `Image` back over a receiver disk).
 
-What is STILL BLOCKING (each is an ordinary build issue, not an architectural
-wall — but they chain, and every fix needs a 2–6 min VM boot to test):
+This **obviates the entire out-of-tree module path** — no in-guest toolchain,
+no `anbox-modules` build, no `depmod`, no ext4-module dependency chain. Those
+gates (kept below for the record) simply no longer exist on the kernel route.
 
-1. **Toolchain needs a real on-disk rootfs.** `gcc`/`cc1` do not execute from
-   the minirootfs-in-tmpfs (verified: `cc1` exists at the right path but
-   `posix_spawnp` fails; `gcc --version` is empty). The build must run in a
-   chroot on a persistent ext4 disk.
-2. **ext4 module dependency chain.** Formatting/mounting that disk needs
-   `ext4.ko`, which silently fails to register unless the crypto framework
-   (`crypto_algapi`, `crc32c`, `libcrc32c`), `crc16`, `mbcache` and `jbd2`
-   are loaded first, in order. `build-android-guest.sh` now loads the full
-   chain; not yet re-verified.
-3. After those: binder/ashmem `.ko` install + `depmod`, Waydroid install,
-   `waydroid init` (downloads a ~1 GB Android image), `waydroid container
-   start` (Android boot in the container), adb-over-TCP exposure, and
-   software-GPU config. All scripted; none yet run to completion.
+### Approach (a) — Waydroid rootfs: real Android 13 boots + adb-reachable (VERIFIED)
 
-**Honest assessment:** getting Android booting inside the microVM is a
-multi-day / CI-grade effort (build a binder-enabled kernel or a stable
-DKMS build, assemble a Waydroid rootfs, wire the Android image download),
-not a single interactive session. The microVM engine, networking, disk, the
-adb-over-TCP bridge, and the full provisioning script are done and in the
-tree; the Android userspace on top is the remaining build project. The app
-does not claim Android-in-VM works — Density Lab runs Linux microVMs and
-says so.
+With the binder kernel done, a real Android userspace was provisioned and
+booted **inside the microVM**, verified live. The Android **LXC container
+reaches RUNNING** and Android init executes: apexd activates 15+ APEXes,
+SELinux policy loads, servicemanager/logd/vold/netd/zygote all launch.
+
+Cleared live, in order (each an ordinary gate, all now scripted in
+`resources/vz/guest-init-android.sh`):
+
+- ✅ NAT networking, `BINDER_KERNEL_OK`, ext4 rootfs (built-in).
+- ✅ `debootstrap` Debian arm64 + Waydroid + weston + `waydroid init`
+  (`ANDROID_IMAGE_OK`, system.img 1.6 GB downloaded, persisted & reused).
+- ✅ **D-Bus system bus** before `waydroid container start` (+ fresh /run tmpfs
+  so a stale socket doesn't block dbus → "Connection refused").
+- ✅ **BRIDGE=y** — needs **IPV6=y** too (`BRIDGE depends on IPV6||IPV6=n`;
+  arm64 defconfig's IPV6=m caps BRIDGE at =m) + netfilter/iptables built-in →
+  `waydroid-net.sh` makes the `waydroid0` bridge NAT.
+- ✅ **`waydroid upgrade -o`** to regen the base LXC config (init downloads
+  images but not `lxc/waydroid/config`).
+- ✅ **cgroup2** mounted + controllers delegated + LXC `cgroup:rw:force`
+  (default `cgroup:ro` crash-loops zygote on "Read-only file system").
+- ✅ **PulseAudio socket** placeholder (session LXC-binds it) + headless
+  **weston** for the wayland session → **Session: RUNNING, Container: RUNNING**.
+
+- ✅ **Android boots to `sys.boot_completed=1`** (~24 s) and the **host adb
+  connects**: `adb connect <vm-ip>:5555` → `device`, `ro.build.version.release
+  =13` (Android 13 / API 33), `uname` = `Linux waydroid 6.12.50 aarch64` (our
+  binder kernel), topResumedActivity = LineageOS QuickstepLauncher.
+
+**The decisive fix — `switch_root`, not chroot.** The last gate was a zygote
+SIGABRT `JNI FatalError: (system_server) Not allowlisted (5):
+/mnt/apex/.../core-oj.jar`. Root cause: running Waydroid inside a `chroot`
+breaks LXC's **`pivot_root`**, so Android's container root stuck at **`/mnt`**
+→ boot jars at `/mnt/apex/...` fail zygote's FD allowlist (which expects
+`/apex/`, `/system/`) when forking system_server. Fix: the initramfs
+**`switch_root`s** into the Debian rootfs and runs the Android startup as PID 1
+(`resources/vz/android-start.sh`) — no chroot. LXC then pivots cleanly,
+Android root = `/`, apex = `/apex`, the allowlist passes, Android boots fully.
+(The `/dev/hwrng` vs `/dev/hw_random` prng_seeder hang and the cgroup-v1
+warnings were RED HERRINGS.) Host `adb`: the host public key is injected into
+`$DATA/misc/adb/adb_keys` (ro.adb.secure=1) and a `socat` TCP proxy bridges the
+VM's `:5555` to Android's adbd in the LXC netns (iptables DNAT was flaky).
+
+#### Historical gates (module route — now bypassed by the kernel route)
+
+Retained only as the record of what the out-of-tree path required:
+
+1. Toolchain needed a real on-disk rootfs (`cc1` failed `posix_spawnp` from a
+   tmpfs minirootfs; fixed with `GCC_EXEC_PREFIX=/usr/lib/gcc/`).
+2. ext4 module needed the crypto chain (`crypto_algapi`, `crc32c`,
+   `libcrc32c`, `crc16`, `mbcache`, `jbd2`) loaded in order.
+3. Then binder `.ko` install + `depmod`, Waydroid, `waydroid init`, container
+   start, adb exposure. **All bypassed** — binder/ext4/overlay are now `=y`.
+
+**Honest assessment:** both gates are **solved and verified end-to-end**. A
+binder-enabled kernel boots under VZ (approach b), and a full Waydroid stack
+runs **real Android 13 (LineageOS) inside the microVM** (approach a) reaching
+`sys.boot_completed=1` with the LineageOS launcher up — the host's bundled adb
+connects to it as an ordinary device (`adb connect <vm-ip>:5555` → `device`),
+so every existing WAndroid feature (apps/files/screenshot/scrcpy display)
+targets a VM's Android unchanged. The decisive fix was **`switch_root` instead
+of `chroot`** (chroot broke LXC's `pivot_root`, stranding Android's root at
+`/mnt` and tripping zygote's boot-jar allowlist). The reproducible path is in
+`resources/vz/{build-kernel-android.sh, android-start.sh, guest-init-android.sh}`.
+
+**Productized into the app (verified):** `container_android::start(id)` boots
+real Android from Rust — it builds the switch_root initramfs in-process
+(`build_android_initrd`), boots the binder kernel against the provisioned
+rootfs, waits for the guest `=== START_DONE ===` marker, and auto-connects the
+bundled adb. Proven with `cargo run --example android_vm` (booted 29.4 s,
+`android_ready=true`, Android 13, kernel 6.12.50). Tauri commands
+`microvm_start_android` / `microvm_android_available` /
+`microvm_android_provisioned` and a Density Lab "Launch Android" button expose
+it. The one remaining piece is folding the ~20–40 min **provisioning** pipeline
+(debootstrap + Waydroid + image download → `android-rootfs.img`) into the app;
+today it's the scripts `resources/vz/{build-android-guest.sh,
+guest-init-android.sh}`.
 
 ## TL;DR / recommendation
 
