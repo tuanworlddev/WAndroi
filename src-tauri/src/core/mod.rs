@@ -13,6 +13,7 @@ pub mod logging;
 pub mod microvm;
 pub mod notifications;
 pub mod paths;
+pub mod provisioning;
 pub mod qcow2_manager;
 pub mod scrcpy_control;
 pub mod scrcpy_video;

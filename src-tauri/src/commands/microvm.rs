@@ -5,6 +5,7 @@ use tauri::{AppHandle, Emitter};
 use crate::core::container_android::{self, AndroidVm};
 use crate::core::error::{Error, Result};
 use crate::core::microvm::{self, VmStatus};
+use crate::core::provisioning;
 
 /// Is the microVM engine usable in this build (helper + guest + hypervisor)?
 #[tauri::command]
@@ -87,6 +88,46 @@ pub fn microvm_android_available() -> bool {
 #[tauri::command]
 pub fn microvm_android_provisioned(id: String) -> bool {
     container_android::provisioned_rootfs(&id).is_some()
+}
+
+/// Whether the shared base Android rootfs is provisioned (instances clone it).
+#[tauri::command]
+pub fn microvm_base_provisioned() -> bool {
+    provisioning::base_provisioned()
+}
+
+#[derive(serde::Serialize, Clone)]
+pub struct ProvisionProgress {
+    pub percent: u8,
+    pub message: String,
+}
+
+/// Provision (once) the shared base Android rootfs — debootstrap + Waydroid +
+/// the ~1 GB Android image, in a builder microVM (~20-40 min). Streams
+/// `microvm-provision-progress` events (percent + message) and retries the
+/// whole pipeline up to twice on failure.
+#[tauri::command]
+pub async fn microvm_provision_base(app: AppHandle) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !microvm::available() {
+            return Err(Error::Other("microVM engine unavailable".into()));
+        }
+        let app2 = app.clone();
+        let dir = provisioning::base_dir();
+        provisioning::provision_with_retries(&dir, 2, move |percent, message| {
+            let _ = app2.emit(
+                "microvm-provision-progress",
+                ProvisionProgress {
+                    percent,
+                    message: message.to_string(),
+                },
+            );
+        })?;
+        let _ = app.emit("microvm-changed", ());
+        Ok(())
+    })
+    .await
+    .map_err(|e| Error::Other(e.to_string()))?
 }
 
 /// Host memory pressure so the UI can show how many VMs still fit.

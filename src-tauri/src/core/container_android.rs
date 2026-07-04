@@ -205,12 +205,12 @@ pub fn start(id: &str) -> Result<AndroidVm> {
 }
 
 /// Shell-quote a path for embedding in an `sh -c` pipeline.
-fn shq(p: &Path) -> String {
+pub(crate) fn shq(p: &Path) -> String {
     format!("'{}'", p.to_string_lossy().replace('\'', "'\\''"))
 }
 
 /// Run a shell pipeline, erroring on non-zero exit.
-fn sh(script: &str) -> Result<()> {
+pub(crate) fn sh(script: &str) -> Result<()> {
     let status = std::process::Command::new("/bin/sh")
         .arg("-c")
         .arg(script)
@@ -223,7 +223,7 @@ fn sh(script: &str) -> Result<()> {
     }
 }
 
-fn set_exec(p: &Path) -> Result<()> {
+pub(crate) fn set_exec(p: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let mut perm = std::fs::metadata(p)?.permissions();
     perm.set_mode(0o755);
