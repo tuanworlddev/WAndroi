@@ -75,6 +75,12 @@ pub fn run() {
             commands::device_extras::set_gps_location,
             commands::device_extras::open_camera,
             commands::device_extras::configure_notification_mirroring,
+            commands::microvm::microvm_available,
+            commands::microvm::microvm_list,
+            commands::microvm::microvm_start,
+            commands::microvm::microvm_stop,
+            commands::microvm::microvm_start_android,
+            commands::microvm::microvm_host_free_mb,
             commands::logs::read_log_tail,
             commands::logs::export_logs,
         ])

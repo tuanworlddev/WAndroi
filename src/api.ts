@@ -178,6 +178,23 @@ export const adb = {
 export const getOperationHistory = () =>
   invoke<OperationRecord[]>("get_operation_history");
 
+// ---- v2.0 microVM density engine ----
+
+export interface VmStatus {
+  id: string;
+  running: boolean;
+  booted: boolean;
+  guest_ip: string | null;
+  pid: number | null;
+}
+
+export const microvmAvailable = () => invoke<boolean>("microvm_available");
+export const microvmList = () => invoke<VmStatus[]>("microvm_list");
+export const microvmStart = (id: string, memoryMb: number) =>
+  invoke<VmStatus>("microvm_start", { id, memoryMb });
+export const microvmStop = (id: string) => invoke<void>("microvm_stop", { id });
+export const microvmHostFreeMb = () => invoke<number>("microvm_host_free_mb");
+
 // ---- Embedded display / scrcpy streaming (V1.1) ----
 
 export interface StreamStats {

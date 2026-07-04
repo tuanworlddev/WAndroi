@@ -25,6 +25,7 @@ import Apps from "./pages/Apps";
 import Display from "./pages/Display";
 import Files from "./pages/Files";
 import GamePad from "./pages/GamePad";
+import DensityLab from "./pages/DensityLab";
 import Settings from "./pages/Settings";
 import Logs from "./pages/Logs";
 
@@ -35,6 +36,7 @@ const PAGES = {
   apps: Apps,
   files: Files,
   gamepad: GamePad,
+  density: DensityLab,
   settings: Settings,
   logs: Logs,
 } as const;

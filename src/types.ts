@@ -97,6 +97,7 @@ export type Page =
   | "apps"
   | "files"
   | "gamepad"
+  | "density"
   | "settings"
   | "logs";
 

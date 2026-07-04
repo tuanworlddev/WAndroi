@@ -5,6 +5,7 @@ import {
   Package,
   FolderOpen,
   Gamepad2,
+  Boxes,
   ScrollText,
   Settings as SettingsIcon,
   type LucideIcon,
@@ -20,6 +21,7 @@ const NAV: { page: Page; label: string; icon: LucideIcon }[] = [
   { page: "apps", label: "Apps", icon: Package },
   { page: "files", label: "Files", icon: FolderOpen },
   { page: "gamepad", label: "Game UX", icon: Gamepad2 },
+  { page: "density", label: "Density Lab", icon: Boxes },
   { page: "logs", label: "Logs", icon: ScrollText },
   { page: "settings", label: "Settings", icon: SettingsIcon },
 ];
