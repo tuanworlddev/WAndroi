@@ -74,8 +74,8 @@ export default function LightweightModal({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className="w-full max-w-md rounded-lg bg-white p-5 shadow-xl dark:bg-gray-900">
+    <div className="animate-overlay-in fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+      <div className="animate-modal-in w-full max-w-md rounded-lg bg-white p-5 shadow-xl dark:bg-gray-900">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="flex items-center gap-2 text-base font-semibold">
             <Smartphone className="size-4 text-emerald-600" /> New lightweight

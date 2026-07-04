@@ -530,7 +530,7 @@ export default function Instances() {
               </span>
             </Button>
           )}
-          {instances.length > 0 && (
+          {selected.size > 0 && (
             <Button
               variant="danger"
               onClick={() => setShowDeleteAll(true)}

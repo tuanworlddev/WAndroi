@@ -50,7 +50,9 @@ export const useApp = create<AppState>((set) => ({
   pushToast: (kind, message) => {
     const id = nextToastId++;
     set((s) => ({ toasts: [...s.toasts.slice(-4), { id, kind, message }] }));
-    setTimeout(() => useApp.getState().dismissToast(id), TOAST_LIFETIME_MS);
+    // Errors linger longer so they can be read and acted on.
+    const life = kind === "error" ? TOAST_LIFETIME_MS * 2 : TOAST_LIFETIME_MS;
+    setTimeout(() => useApp.getState().dismissToast(id), life);
   },
   dismissToast: (id) => {
     // Two-phase removal so the leave animation can play.

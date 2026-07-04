@@ -13,7 +13,6 @@ import {
 } from "lucide-react";
 import { useApp } from "../store";
 import type { Page } from "../types";
-import StatusDot from "./StatusDot";
 
 // `dev: true` items only appear when Developer mode is on (Settings) to keep
 // the default UI uncluttered.
@@ -31,9 +30,10 @@ const NAV: { page: Page; label: string; icon: LucideIcon; dev?: boolean }[] = [
 ];
 
 export default function Sidebar() {
-  const { page, setPage, instances, selectInstance } = useApp();
+  const { page, setPage, instances } = useApp();
   const devMode = useApp((s) => s.settings.developer_mode === "true");
   const nav = NAV.filter((item) => !item.dev || devMode);
+  const runningCount = instances.filter((i) => i.status === "running").length;
 
   return (
     <aside className="flex w-56 shrink-0 flex-col border-r border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
@@ -49,12 +49,12 @@ export default function Sidebar() {
         </div>
       </div>
 
-      <nav className="px-2">
+      <nav className="flex-1 overflow-y-auto px-2">
         {nav.map((item) => (
           <button
             key={item.page}
             onClick={() => setPage(item.page)}
-            className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm ${
+            className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
               page === item.page
                 ? "bg-gray-100 font-medium text-gray-900 dark:bg-gray-800 dark:text-gray-50"
                 : "text-gray-600 hover:bg-gray-50 dark:text-gray-400 dark:hover:bg-gray-800/60"
@@ -66,26 +66,8 @@ export default function Sidebar() {
         ))}
       </nav>
 
-      <div className="mt-4 min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-        <div className="px-3 pb-1 text-[11px] font-semibold tracking-wide text-gray-400 uppercase">
-          Instances
-        </div>
-        {instances.length === 0 && (
-          <div className="px-3 py-1 text-xs text-gray-400">No devices yet</div>
-        )}
-        {instances.map((inst) => (
-          <button
-            key={inst.id}
-            onClick={() => {
-              selectInstance(inst.id);
-              setPage("instances");
-            }}
-            className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs text-gray-600 hover:bg-gray-50 dark:text-gray-400 dark:hover:bg-gray-800/60"
-          >
-            <StatusDot status={inst.status} />
-            <span className="truncate">{inst.name}</span>
-          </button>
-        ))}
+      <div className="px-4 py-2 text-[11px] text-gray-400">
+        {runningCount} running
       </div>
     </aside>
   );
