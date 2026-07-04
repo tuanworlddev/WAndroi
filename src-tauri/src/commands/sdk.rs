@@ -3,12 +3,14 @@ use tauri::State;
 
 use crate::core::android_sdk::{detect, DetectionEnv, SdkStatus};
 use crate::core::config::{self, Config};
+use crate::core::db::Db;
 use crate::core::error::{Error, Result};
 
 /// App-wide shared state managed by Tauri.
 pub struct AppState {
     pub config: Mutex<Config>,
     pub sdk: Mutex<Option<SdkStatus>>,
+    pub db: Db,
 }
 
 impl AppState {
@@ -16,6 +18,7 @@ impl AppState {
         Self {
             config: Mutex::new(config::load()),
             sdk: Mutex::new(None),
+            db: Db::open_default().expect("failed to open ~/.wandroid/wandroid.db"),
         }
     }
 
@@ -35,6 +38,28 @@ impl AppState {
         let status = detect(&DetectionEnv::from_process(sdk_path));
         *self.sdk.lock().unwrap() = Some(status.clone());
         status
+    }
+
+    /// ADB client bound to the detected SDK.
+    pub fn adb(&self) -> Result<crate::core::adb::Adb> {
+        Ok(crate::core::adb::Adb::new(self.tool("adb")?))
+    }
+
+    /// AVD manager bound to the detected SDK.
+    pub fn avd_manager(&self) -> Result<crate::core::avd_manager::AvdManager> {
+        Ok(crate::core::avd_manager::AvdManager {
+            avdmanager_path: self.tool("avdmanager")?,
+            sdkmanager_path: self.tool("sdkmanager")?,
+            emulator_path: self.tool("emulator")?,
+        })
+    }
+
+    /// Serial of a running instance, or a friendly error.
+    pub fn serial_of(&self, instance_id: &str) -> Result<String> {
+        let inst = self.db.get_instance(instance_id)?;
+        inst.adb_serial.ok_or(Error::AdbOffline {
+            serial: format!("instance {} has no adb serial (not running?)", inst.name),
+        })
     }
 
     /// Absolute path of a required SDK binary, or a friendly error.

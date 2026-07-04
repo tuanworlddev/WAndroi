@@ -1,6 +1,13 @@
 import { useEffect } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { useApp } from "./store";
-import { getSdkStatus, uiLog, errorMessage } from "./api";
+import {
+  getSdkStatus,
+  listInstances,
+  refreshInstances,
+  uiLog,
+  errorMessage,
+} from "./api";
 import Sidebar from "./components/Sidebar";
 import TopBar from "./components/TopBar";
 import LogDrawer from "./components/LogDrawer";
@@ -27,6 +34,8 @@ export default function App() {
   const setSdkStatus = useApp((s) => s.setSdkStatus);
   const PageComponent = PAGES[page];
 
+  const setInstances = useApp((s) => s.setInstances);
+
   useEffect(() => {
     getSdkStatus()
       .then((status) => {
@@ -39,7 +48,23 @@ export default function App() {
         );
       })
       .catch((e) => uiLog("error", errorMessage(e)));
-  }, [setSdkStatus]);
+
+    // Initial load reconciles stored status with reality.
+    refreshInstances().then(setInstances).catch(console.error);
+
+    const unlisten = listen("instances-changed", () => {
+      listInstances().then(setInstances).catch(console.error);
+    });
+    // Light periodic health reconciliation.
+    const timer = setInterval(() => {
+      refreshInstances().then(setInstances).catch(console.error);
+    }, 5000);
+
+    return () => {
+      unlisten.then((fn) => fn());
+      clearInterval(timer);
+    };
+  }, [setSdkStatus, setInstances]);
 
   return (
     <div className="flex h-full">

@@ -1,0 +1,344 @@
+use rusqlite::{params, Connection, Row};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Mutex;
+
+use super::config::wandroid_dir;
+use super::error::{Error, Result};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Instance {
+    pub id: String,
+    pub name: String,
+    pub avd_name: String,
+    pub android_version: Option<String>,
+    pub api_level: Option<i64>,
+    pub system_image: Option<String>,
+    pub resolution_width: i64,
+    pub resolution_height: i64,
+    pub dpi: i64,
+    pub ram_mb: i64,
+    pub cpu_cores: i64,
+    pub adb_serial: Option<String>,
+    pub emulator_pid: Option<i64>,
+    pub status: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct NewInstance {
+    pub name: String,
+    pub avd_name: String,
+    pub android_version: Option<String>,
+    pub api_level: Option<i64>,
+    pub system_image: Option<String>,
+    pub resolution_width: i64,
+    pub resolution_height: i64,
+    pub dpi: i64,
+    pub ram_mb: i64,
+    pub cpu_cores: i64,
+}
+
+/// Partial update; only `Some` fields are written.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct InstanceUpdate {
+    pub name: Option<String>,
+    pub status: Option<String>,
+    pub adb_serial: Option<Option<String>>,
+    pub emulator_pid: Option<Option<i64>>,
+    pub ram_mb: Option<i64>,
+    pub cpu_cores: Option<i64>,
+    pub resolution_width: Option<i64>,
+    pub resolution_height: Option<i64>,
+    pub dpi: Option<i64>,
+}
+
+pub struct Db {
+    conn: Mutex<Connection>,
+}
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS instances (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  avd_name TEXT NOT NULL,
+  android_version TEXT,
+  api_level INTEGER,
+  system_image TEXT,
+  resolution_width INTEGER NOT NULL DEFAULT 1080,
+  resolution_height INTEGER NOT NULL DEFAULT 1920,
+  dpi INTEGER NOT NULL DEFAULT 420,
+  ram_mb INTEGER NOT NULL DEFAULT 4096,
+  cpu_cores INTEGER NOT NULL DEFAULT 4,
+  adb_serial TEXT,
+  emulator_pid INTEGER,
+  status TEXT NOT NULL DEFAULT 'stopped',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS keymap_profiles (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  package TEXT NOT NULL,
+  mappings_json TEXT NOT NULL DEFAULT '[]'
+);
+";
+
+fn now() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+fn row_to_instance(row: &Row) -> rusqlite::Result<Instance> {
+    Ok(Instance {
+        id: row.get("id")?,
+        name: row.get("name")?,
+        avd_name: row.get("avd_name")?,
+        android_version: row.get("android_version")?,
+        api_level: row.get("api_level")?,
+        system_image: row.get("system_image")?,
+        resolution_width: row.get("resolution_width")?,
+        resolution_height: row.get("resolution_height")?,
+        dpi: row.get("dpi")?,
+        ram_mb: row.get("ram_mb")?,
+        cpu_cores: row.get("cpu_cores")?,
+        adb_serial: row.get("adb_serial")?,
+        emulator_pid: row.get("emulator_pid")?,
+        status: row.get("status")?,
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+    })
+}
+
+impl Db {
+    pub fn open_default() -> Result<Self> {
+        let dir = wandroid_dir();
+        std::fs::create_dir_all(&dir)?;
+        Self::open(dir.join("wandroid.db"))
+    }
+
+    pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
+        let conn = Connection::open(path)?;
+        conn.execute_batch(SCHEMA)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    #[cfg(test)]
+    pub fn open_in_memory() -> Result<Self> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch(SCHEMA)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    // ---- instances ----
+
+    pub fn list_instances(&self) -> Result<Vec<Instance>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT * FROM instances ORDER BY created_at")?;
+        let rows = stmt.query_map([], row_to_instance)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn get_instance(&self, id: &str) -> Result<Instance> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT * FROM instances WHERE id = ?1",
+            [id],
+            row_to_instance,
+        )
+        .map_err(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => Error::InstanceNotFound { id: id.into() },
+            other => Error::Db(other),
+        })
+    }
+
+    pub fn create_instance(&self, new: &NewInstance) -> Result<Instance> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let ts = now();
+        {
+            let conn = self.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO instances (id, name, avd_name, android_version, api_level,
+                   system_image, resolution_width, resolution_height, dpi, ram_mb,
+                   cpu_cores, status, created_at, updated_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'stopped',?12,?12)",
+                params![
+                    id,
+                    new.name,
+                    new.avd_name,
+                    new.android_version,
+                    new.api_level,
+                    new.system_image,
+                    new.resolution_width,
+                    new.resolution_height,
+                    new.dpi,
+                    new.ram_mb,
+                    new.cpu_cores,
+                    ts,
+                ],
+            )?;
+        }
+        self.get_instance(&id)
+    }
+
+    pub fn update_instance(&self, id: &str, update: &InstanceUpdate) -> Result<Instance> {
+        // Ensure it exists first for a friendly error.
+        self.get_instance(id)?;
+        let conn = self.conn.lock().unwrap();
+
+        macro_rules! set_field {
+            ($col:literal, $value:expr) => {
+                if let Some(v) = &$value {
+                    conn.execute(
+                        concat!("UPDATE instances SET ", $col, " = ?1 WHERE id = ?2"),
+                        params![v, id],
+                    )?;
+                }
+            };
+        }
+
+        set_field!("name", update.name);
+        set_field!("status", update.status);
+        set_field!("adb_serial", update.adb_serial);
+        set_field!("emulator_pid", update.emulator_pid);
+        set_field!("ram_mb", update.ram_mb);
+        set_field!("cpu_cores", update.cpu_cores);
+        set_field!("resolution_width", update.resolution_width);
+        set_field!("resolution_height", update.resolution_height);
+        set_field!("dpi", update.dpi);
+        conn.execute(
+            "UPDATE instances SET updated_at = ?1 WHERE id = ?2",
+            params![now(), id],
+        )?;
+        drop(conn);
+        self.get_instance(id)
+    }
+
+    pub fn delete_instance(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute("DELETE FROM instances WHERE id = ?1", [id])?;
+        if n == 0 {
+            return Err(Error::InstanceNotFound { id: id.into() });
+        }
+        Ok(())
+    }
+
+    // ---- settings ----
+
+    pub fn get_settings(&self) -> Result<HashMap<String, String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<HashMap<_, _>>>()?)
+    }
+
+    pub fn update_setting(&self, key: &str, value: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> NewInstance {
+        NewInstance {
+            name: "My Device".into(),
+            avd_name: "wandroid_my_device".into(),
+            android_version: Some("17".into()),
+            api_level: Some(37),
+            system_image: Some(
+                "system-images;android-37.1;google_apis_playstore_ps16k;arm64-v8a".into(),
+            ),
+            resolution_width: 1080,
+            resolution_height: 1920,
+            dpi: 420,
+            ram_mb: 4096,
+            cpu_cores: 4,
+        }
+    }
+
+    #[test]
+    fn crud_roundtrip() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(db.list_instances().unwrap().is_empty());
+
+        let inst = db.create_instance(&sample()).unwrap();
+        assert_eq!(inst.name, "My Device");
+        assert_eq!(inst.status, "stopped");
+        assert_eq!(db.list_instances().unwrap().len(), 1);
+
+        let updated = db
+            .update_instance(
+                &inst.id,
+                &InstanceUpdate {
+                    status: Some("running".into()),
+                    adb_serial: Some(Some("emulator-5554".into())),
+                    emulator_pid: Some(Some(12345)),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(updated.status, "running");
+        assert_eq!(updated.adb_serial.as_deref(), Some("emulator-5554"));
+        assert_eq!(updated.emulator_pid, Some(12345));
+
+        // Clearing nullable fields via Some(None)
+        let cleared = db
+            .update_instance(
+                &inst.id,
+                &InstanceUpdate {
+                    adb_serial: Some(None),
+                    emulator_pid: Some(None),
+                    status: Some("stopped".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(cleared.adb_serial, None);
+        assert_eq!(cleared.emulator_pid, None);
+
+        db.delete_instance(&inst.id).unwrap();
+        assert!(db.list_instances().unwrap().is_empty());
+        assert!(matches!(
+            db.get_instance(&inst.id),
+            Err(Error::InstanceNotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn settings_roundtrip() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(db.get_settings().unwrap().is_empty());
+        db.update_setting("theme", "dark").unwrap();
+        db.update_setting("theme", "light").unwrap();
+        db.update_setting("gpu_mode", "host").unwrap();
+        let s = db.get_settings().unwrap();
+        assert_eq!(s.get("theme").map(String::as_str), Some("light"));
+        assert_eq!(s.len(), 2);
+    }
+
+    #[test]
+    fn unknown_instance_errors() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(db
+            .update_instance("nope", &InstanceUpdate::default())
+            .is_err());
+        assert!(db.delete_instance("nope").is_err());
+    }
+}

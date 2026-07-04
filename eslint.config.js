@@ -11,6 +11,8 @@ export default tseslint.config(
     plugins: { "react-hooks": reactHooks },
     rules: {
       ...reactHooks.configs.recommended.rules,
+      // Fetch-on-change effects set a loading flag synchronously; accepted here.
+      "react-hooks/set-state-in-effect": "off",
     },
   },
 );

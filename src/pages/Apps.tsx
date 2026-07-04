@@ -1,16 +1,248 @@
-import { Card, EmptyState } from "../components/ui";
+import { useCallback, useEffect, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import type { InstalledApp } from "../types";
+import { adb, errorMessage, uiLog } from "../api";
+import { Card, Button, EmptyState, Spinner } from "../components/ui";
+import InstanceSelector from "../components/InstanceSelector";
+
+function AppRow({
+  app,
+  instanceId,
+  onChanged,
+}: {
+  app: InstalledApp;
+  instanceId: string;
+  onChanged: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+
+  return (
+    <li className="flex items-center gap-3 py-2">
+      <div className="flex size-8 items-center justify-center rounded-lg bg-gray-100 text-sm dark:bg-gray-800">
+        {app.package.split(".").pop()?.[0]?.toUpperCase() ?? "?"}
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-sm font-medium">{app.package}</div>
+        <div className="text-xs text-gray-400">
+          {app.version_name ?? (app.system ? "system app" : "user app")}
+        </div>
+      </div>
+      <Button
+        onClick={async () => {
+          setBusy(true);
+          try {
+            await adb.launch(instanceId, app.package);
+            uiLog("info", `Launched ${app.package}`);
+          } catch (e) {
+            uiLog("error", errorMessage(e));
+          } finally {
+            setBusy(false);
+          }
+        }}
+        disabled={busy}
+      >
+        Launch
+      </Button>
+      {!app.system && (
+        <Button
+          variant="danger"
+          onClick={async () => {
+            if (!window.confirm(`Uninstall ${app.package}?`)) return;
+            setBusy(true);
+            try {
+              await adb.uninstall(instanceId, app.package);
+              uiLog("info", `Uninstalled ${app.package}`);
+              onChanged();
+            } catch (e) {
+              uiLog("error", errorMessage(e));
+            } finally {
+              setBusy(false);
+            }
+          }}
+          disabled={busy}
+        >
+          Uninstall
+        </Button>
+      )}
+    </li>
+  );
+}
 
 export default function Apps() {
+  const [instanceId, setInstanceId] = useState<string | null>(null);
+  const [apps, setApps] = useState<InstalledApp[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+
+  const refresh = useCallback(async () => {
+    if (!instanceId) {
+      setApps(null);
+      return;
+    }
+    setLoading(true);
+    try {
+      const list = await adb.listApps(instanceId, false);
+      // Fetch versions for a small list (best-effort, sequential is fine).
+      for (const app of list.slice(0, 30)) {
+        app.version_name = (await adb
+          .appVersion(instanceId, app.package)
+          .catch(() => null)) as string | null;
+      }
+      setApps(list);
+    } catch (e) {
+      uiLog("error", errorMessage(e));
+      setApps([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [instanceId]);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  const installFiles = useCallback(
+    async (paths: string[]) => {
+      if (!instanceId) return;
+      const apks = paths.filter((p) => p.toLowerCase().endsWith(".apk"));
+      if (apks.length === 0) {
+        uiLog("warn", "Drop .apk files to install");
+        return;
+      }
+      setInstalling(true);
+      for (const apk of apks) {
+        try {
+          uiLog("info", `Installing ${apk.split("/").pop()}…`);
+          await adb.installApk(instanceId, apk);
+          uiLog("info", `Installed ${apk.split("/").pop()}`);
+        } catch (e) {
+          uiLog("error", errorMessage(e));
+        }
+      }
+      setInstalling(false);
+      refresh();
+    },
+    [instanceId, refresh],
+  );
+
+  // Native OS file drag & drop (Tauri webview event carries real paths).
+  useEffect(() => {
+    const unlisten = getCurrentWebview().onDragDropEvent((event) => {
+      if (event.payload.type === "over") setDragOver(true);
+      else if (event.payload.type === "drop") {
+        setDragOver(false);
+        installFiles(event.payload.paths);
+      } else setDragOver(false);
+    });
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, [installFiles]);
+
+  const pickApk = async () => {
+    const file = await open({
+      multiple: true,
+      filters: [{ name: "Android app", extensions: ["apk"] }],
+    });
+    if (!file) return;
+    installFiles(Array.isArray(file) ? file : [file]);
+  };
+
   return (
     <div className="mx-auto max-w-5xl space-y-4">
-      <h1 className="text-lg font-semibold">Apps</h1>
-      <Card>
-        <EmptyState
-          icon="◱"
-          title="No running device"
-          hint="Start a device to install and manage apps."
-        />
-      </Card>
+      <div className="flex items-center justify-between">
+        <h1 className="text-lg font-semibold">Apps</h1>
+        <InstanceSelector value={instanceId} onChange={setInstanceId} />
+      </div>
+
+      {!instanceId ? (
+        <Card>
+          <EmptyState
+            icon="◱"
+            title="No running device"
+            hint="Start a device on the Instances page to manage its apps."
+          />
+        </Card>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-4">
+            <Card>
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-sm font-medium">Google Play Store</div>
+                  <div className="text-xs text-gray-400">
+                    Sign in with your Google account inside the emulator window
+                  </div>
+                </div>
+                <Button
+                  variant="primary"
+                  onClick={() =>
+                    adb
+                      .openPlayStore(instanceId)
+                      .then(() => uiLog("info", "Play Store opened"))
+                      .catch((e) => uiLog("error", errorMessage(e)))
+                  }
+                >
+                  Open Play Store
+                </Button>
+              </div>
+            </Card>
+            <Card>
+              <div
+                className={`flex items-center justify-between rounded-lg border-2 border-dashed p-2 transition-colors ${
+                  dragOver
+                    ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950"
+                    : "border-transparent"
+                }`}
+              >
+                <div>
+                  <div className="text-sm font-medium">Install APK</div>
+                  <div className="text-xs text-gray-400">
+                    Drop .apk files anywhere, or pick one
+                  </div>
+                </div>
+                <Button onClick={pickApk} disabled={installing}>
+                  {installing ? <Spinner /> : "Choose APK…"}
+                </Button>
+              </div>
+            </Card>
+          </div>
+
+          <Card
+            title={`Installed apps${apps ? ` (${apps.length})` : ""}`}
+            actions={
+              <Button onClick={refresh} disabled={loading}>
+                {loading ? <Spinner /> : "Refresh"}
+              </Button>
+            }
+          >
+            {apps === null || loading ? (
+              <div className="flex items-center gap-2 py-6 text-sm text-gray-500">
+                <Spinner /> Loading apps…
+              </div>
+            ) : apps.length === 0 ? (
+              <EmptyState
+                icon="◱"
+                title="No user apps installed"
+                hint="Install an APK or get apps from the Play Store."
+              />
+            ) : (
+              <ul className="divide-y divide-gray-100 dark:divide-gray-800">
+                {apps.map((app) => (
+                  <AppRow
+                    key={app.package}
+                    app={app}
+                    instanceId={instanceId}
+                    onChanged={refresh}
+                  />
+                ))}
+              </ul>
+            )}
+          </Card>
+        </>
+      )}
     </div>
   );
 }
