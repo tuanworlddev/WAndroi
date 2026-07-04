@@ -77,7 +77,25 @@ fn main() {
         format!(" — sdk at {}", paths::sdk_dir().display()),
     );
 
-    // 3. Create AVD (pure Rust — no avdmanager, no Java).
+    // 3a. First-run sample device ("My Device") — created exactly once.
+    let db = wandroid_lib::core_api::db::Db::open_default().expect("open db");
+    let sample = wandroid_lib::commands::devices::ensure_sample_device(&db);
+    let sample_ok = matches!(&sample, Ok(Some(inst)) if inst.name == "My Device"
+        && inst.ram_mb == 4096 && inst.cpu_cores == 4 && inst.resolution_width == 1080);
+    check("sample-device-created", sample_ok, format!(" — {sample:?}"));
+    let again = wandroid_lib::commands::devices::ensure_sample_device(&db);
+    check(
+        "sample-device-once",
+        matches!(again, Ok(None)),
+        format!(" — second call: {again:?}"),
+    );
+    let sample_avd_exists = avd::list_avds()
+        .unwrap_or_default()
+        .iter()
+        .any(|a| a.name == "wandroid_my_device");
+    check("sample-avd-files", sample_avd_exists, String::new());
+
+    // 3b. Create AVD (pure Rust — no avdmanager, no Java).
     let image = status.installed_images[0].clone();
     let created = avd::create_avd(
         AVD,

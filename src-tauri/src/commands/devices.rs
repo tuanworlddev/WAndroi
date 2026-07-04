@@ -417,6 +417,66 @@ pub async fn get_avd_config(
     .map_err(|e| Error::Other(e.to_string()))?
 }
 
+/// Create the first sample device after first-run setup, so a brand-new user
+/// lands on a Dashboard that already has a ready-to-start "My Device".
+/// Runs at most once (guarded by a settings flag), and only when the user
+/// has no instances and an image is installed.
+pub fn ensure_sample_device(db: &crate::core::db::Db) -> Result<Option<Instance>> {
+    if db
+        .get_settings()?
+        .get("sample_device_created")
+        .map(|v| v == "true")
+        .unwrap_or(false)
+    {
+        return Ok(None);
+    }
+    if !db.list_instances()?.is_empty() {
+        // Existing users (e.g. migrated data): never auto-create.
+        db.update_setting("sample_device_created", "true")?;
+        return Ok(None);
+    }
+    let installed = sdk_internal::installed_images();
+    let Some(image) = installed.first() else {
+        return Ok(None); // no image yet; caller may retry after install
+    };
+
+    let existing: Vec<String> = avd::list_avds()?.into_iter().map(|a| a.name).collect();
+    let avd_name = avd::avd_name_from_display("My Device", &existing);
+    avd::create_avd(
+        &avd_name,
+        &AvdSpec {
+            system_image: image.clone(),
+            display_name: "My Device".into(),
+            resolution_width: 1080,
+            resolution_height: 1920,
+            dpi: 420,
+            ram_mb: 4096,
+            cpu_cores: 4,
+        },
+    )?;
+
+    let api_target = image.split(';').nth(1).unwrap_or("");
+    let api_level: Option<i64> = api_target
+        .strip_prefix("android-")
+        .and_then(|v| v.split('.').next())
+        .and_then(|v| v.parse().ok());
+    let instance = db.create_instance(&NewInstance {
+        name: "My Device".into(),
+        avd_name,
+        android_version: api_level.map(|a| images::android_version_name(a).to_string()),
+        api_level,
+        system_image: Some(image.clone()),
+        resolution_width: 1080,
+        resolution_height: 1920,
+        dpi: 420,
+        ram_mb: 4096,
+        cpu_cores: 4,
+    })?;
+    db.update_setting("sample_device_created", "true")?;
+    log::info!(target: "setup", "created sample device \"My Device\" ({image})");
+    Ok(Some(instance))
+}
+
 /// Host resource facts for multi-instance warnings.
 #[derive(Serialize)]
 pub struct HostResources {

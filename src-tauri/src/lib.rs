@@ -1,4 +1,4 @@
-mod commands;
+pub mod commands;
 pub mod core;
 
 /// Alias for external consumers (examples, integration tests) to avoid any

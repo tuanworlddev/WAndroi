@@ -19,6 +19,10 @@ interface AppState {
   sdkStatus: SdkStatus | null;
   setSdkStatus: (status: SdkStatus | null) => void;
 
+  /** First-run auto-setup in progress → blocking "preparing" screen. */
+  setupActive: boolean;
+  setSetupActive: (active: boolean) => void;
+
   instances: Instance[];
   setInstances: (instances: Instance[]) => void;
 
@@ -64,6 +68,9 @@ export const useApp = create<AppState>((set) => ({
 
   sdkStatus: null,
   setSdkStatus: (sdkStatus) => set({ sdkStatus }),
+
+  setupActive: false,
+  setSetupActive: (setupActive) => set({ setupActive }),
 
   instances: [],
   setInstances: (instances) => set({ instances }),

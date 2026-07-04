@@ -16,6 +16,12 @@ pub struct AppState {
     pub setup_running: Mutex<bool>,
 }
 
+impl Default for AppState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl AppState {
     pub fn new() -> Self {
         Self {
@@ -121,7 +127,20 @@ pub async fn run_internal_setup(app: AppHandle) -> Result<InternalSdkStatus> {
 
         *state.setup_running.lock().unwrap() = false;
         match &result {
-            Ok(_) => emit_setup(&app, "all", "done", 100),
+            Ok(status) => {
+                // First-run bonus: a ready-to-start sample device.
+                if status.ready {
+                    match super::devices::ensure_sample_device(&state.db) {
+                        Ok(Some(inst)) => {
+                            log::info!(target: "setup", "sample device ready: {}", inst.name);
+                            let _ = app.emit("instances-changed", ());
+                        }
+                        Ok(None) => {}
+                        Err(e) => log::warn!(target: "setup", "sample device failed: {e}"),
+                    }
+                }
+                emit_setup(&app, "all", "done", 100);
+            }
             Err(e) => {
                 log::warn!(target: "setup", "setup failed: {e}");
                 emit_setup(&app, "all", "error", 0);

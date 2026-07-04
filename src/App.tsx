@@ -16,6 +16,7 @@ import Sidebar from "./components/Sidebar";
 import TopBar from "./components/TopBar";
 import LogDrawer from "./components/LogDrawer";
 import SetupWizard from "./components/SetupWizard";
+import FirstRunOverlay from "./components/FirstRunOverlay";
 import Toaster from "./components/Toaster";
 import Dashboard from "./pages/Dashboard";
 import Instances from "./pages/Instances";
@@ -66,20 +67,24 @@ export default function App() {
             ? "Android runtime ready (self-contained)"
             : "First-run setup pending",
         );
-        // Fully-bundled install: set up silently on first launch. No
-        // downloads happen here — components are copied out of the .app.
+        // Fully-bundled install: set up automatically on first launch behind
+        // a blocking "preparing" screen. No downloads — components are
+        // copied out of the .app.
         if (
           !status.ready &&
           status.bundle_available &&
           status.bundle_has_image
         ) {
           uiLog("info", "Installing bundled Android runtime…");
+          useApp.getState().setSetupActive(true);
           runInternalSetup()
             .then((s) => {
               setSdkStatus(s);
               if (s.ready) notify("success", "Android runtime installed");
+              return listInstances().then(setInstances);
             })
-            .catch((e) => uiLog("error", errorMessage(e)));
+            .catch((e) => notify("error", errorMessage(e)))
+            .finally(() => useApp.getState().setSetupActive(false));
         }
       })
       .catch((e) => uiLog("error", errorMessage(e)));
@@ -112,6 +117,7 @@ export default function App() {
         <LogDrawer />
       </div>
       <SetupWizard />
+      <FirstRunOverlay />
       <Toaster />
     </div>
   );
