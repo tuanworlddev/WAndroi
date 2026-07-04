@@ -16,6 +16,7 @@
 //! setup; it runs once the guest rootfs is a Waydroid-capable distro.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex, OnceLock};
 
 use serde::Serialize;
 
@@ -23,6 +24,39 @@ use super::error::{Error, Result};
 use super::exec;
 use super::microvm::{self, VmConfig, VmStatus};
 use super::paths;
+
+/// Booting an Android microVM is the memory-heavy phase (dex2oat, zygote,
+/// every service starting — ~1.5-2.5 GB each) before it settles to ~1 GB. If
+/// many are started at once they exhaust host RAM and thrash, so boots are
+/// STAGGERED: only this many run concurrently; the rest queue on a permit and
+/// boot as slots free. Once booted, an instance holds no permit.
+const MAX_CONCURRENT_BOOTS: usize = 2;
+
+fn boot_gate() -> &'static (Mutex<usize>, Condvar) {
+    static G: OnceLock<(Mutex<usize>, Condvar)> = OnceLock::new();
+    G.get_or_init(|| (Mutex::new(MAX_CONCURRENT_BOOTS), Condvar::new()))
+}
+
+/// RAII boot permit: blocks until a boot slot is free, releases on drop.
+struct BootPermit;
+impl BootPermit {
+    fn acquire() -> Self {
+        let (lock, cvar) = boot_gate();
+        let mut free = lock.lock().unwrap();
+        while *free == 0 {
+            free = cvar.wait(free).unwrap();
+        }
+        *free -= 1;
+        BootPermit
+    }
+}
+impl Drop for BootPermit {
+    fn drop(&mut self) {
+        let (lock, cvar) = boot_gate();
+        *lock.lock().unwrap() += 1;
+        cvar.notify_one();
+    }
+}
 
 /// The initramfs `/init` that **`switch_root`s** into the provisioned Debian +
 /// Waydroid rootfs and runs `android-start.sh` as PID 1. Running Waydroid at
@@ -220,6 +254,10 @@ pub fn start(id: &str) -> Result<AndroidVm> {
     cfg.initrd = initrd;
     cfg.rootfs = Some(rootfs);
     cfg.cmdline = "console=hvc0".into();
+
+    // Stagger: wait for a boot slot so we don't boot too many at once and
+    // thrash host RAM. Held through boot, released when this returns.
+    let _permit = BootPermit::acquire();
 
     // Boot with retries — a rare kernel panic or a slow first boot can miss the
     // window; a fresh VM almost always succeeds on the next try.
