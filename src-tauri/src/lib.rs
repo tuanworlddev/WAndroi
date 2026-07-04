@@ -88,6 +88,14 @@ pub fn run() {
             commands::microvm::microvm_host_free_mb,
             commands::logs::read_log_tail,
             commands::logs::export_logs,
+            commands::sync::create_sync_group,
+            commands::sync::update_sync_delay,
+            commands::sync::set_sync_active,
+            commands::sync::get_sync_groups,
+            commands::sync::remove_sync_group,
+            commands::sync::sync_machine_count,
+            commands::proxy::set_instance_proxy,
+            commands::proxy::get_instance_proxy,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

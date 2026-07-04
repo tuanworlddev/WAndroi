@@ -30,6 +30,8 @@ pub struct Instance {
     pub adb_serial: Option<String>,
     pub emulator_pid: Option<i64>,
     pub status: String,
+    /// JSON-serialized `ProxyConfig`, or `None` for no proxy.
+    pub proxy_config: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -61,6 +63,7 @@ pub struct InstanceUpdate {
     pub status: Option<String>,
     pub adb_serial: Option<Option<String>>,
     pub emulator_pid: Option<Option<i64>>,
+    pub proxy_config: Option<Option<String>>,
     pub ram_mb: Option<i64>,
     pub cpu_cores: Option<i64>,
     pub resolution_width: Option<i64>,
@@ -109,6 +112,7 @@ CREATE TABLE IF NOT EXISTS instances (
   adb_serial TEXT,
   emulator_pid INTEGER,
   status TEXT NOT NULL DEFAULT 'stopped',
+  proxy_config TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -143,6 +147,9 @@ fn migrate(conn: &Connection) -> Result<()> {
             "ALTER TABLE instances ADD COLUMN engine_type TEXT NOT NULL DEFAULT 'qemu'",
         )?;
     }
+    if !has_col("instances", "proxy_config")? {
+        conn.execute_batch("ALTER TABLE instances ADD COLUMN proxy_config TEXT")?;
+    }
     Ok(())
 }
 
@@ -163,6 +170,7 @@ fn row_to_instance(row: &Row) -> rusqlite::Result<Instance> {
         adb_serial: row.get("adb_serial")?,
         emulator_pid: row.get("emulator_pid")?,
         status: row.get("status")?,
+        proxy_config: row.get("proxy_config")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
     })
@@ -264,6 +272,7 @@ impl Db {
         set_field!("status", update.status);
         set_field!("adb_serial", update.adb_serial);
         set_field!("emulator_pid", update.emulator_pid);
+        set_field!("proxy_config", update.proxy_config);
         set_field!("ram_mb", update.ram_mb);
         set_field!("cpu_cores", update.cpu_cores);
         set_field!("resolution_width", update.resolution_width);

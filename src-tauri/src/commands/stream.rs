@@ -8,6 +8,7 @@ use crate::core::clipboard_sync;
 use crate::core::error::{Error, Result};
 use crate::core::scrcpy_control::{ControlMessage, ACTION_DOWN, ACTION_UP, POINTER_ID_FINGER};
 use crate::core::scrcpy_video::{self, StreamEvent, StreamOptions, StreamStats};
+use crate::core::sync_manager::{self, InputEvent};
 
 /// Channel packet framing (little-endian for JS DataView):
 /// [0] type: 0=session, 1=config, 2=frame · [1] flags: bit0=keyframe ·
@@ -119,6 +120,16 @@ pub fn get_stream_status(instance_id: String) -> Option<StreamStats> {
 
 // ---- Input: scrcpy control when streaming, adb fallback otherwise ----
 
+/// Mirror a master's input onto its sync-group slaves (no-op unless the
+/// instance is an active master). Slave instance ids → adb serials via the DB.
+fn route_sync(app: &AppHandle, instance_id: &str, event: &InputEvent) {
+    if !sync_manager::is_active_master(instance_id) {
+        return;
+    }
+    let state = app.state::<AppState>();
+    sync_manager::route_input(instance_id, event, |sid| state.serial_of(sid).ok());
+}
+
 /// Send a touch/tap through the lowest-latency available path.
 #[tauri::command]
 pub async fn send_touch_event(
@@ -129,6 +140,41 @@ pub async fn send_touch_event(
     action: String, // "down" | "up" | "move" | "tap"
 ) -> Result<()> {
     tauri::async_runtime::spawn_blocking(move || {
+        // Mirror onto sync-group slaves (before the local send).
+        match action.as_str() {
+            "down" => route_sync(
+                &app,
+                &instance_id,
+                &InputEvent::TouchDown {
+                    x: x as f64,
+                    y: y as f64,
+                    pressure: 1.0,
+                },
+            ),
+            "move" => route_sync(
+                &app,
+                &instance_id,
+                &InputEvent::TouchMove {
+                    x: x as f64,
+                    y: y as f64,
+                    pressure: 1.0,
+                },
+            ),
+            "up" => route_sync(&app, &instance_id, &InputEvent::TouchUp { pointer_id: 0 }),
+            _ => {
+                // "tap": a down + up at the same spot.
+                route_sync(
+                    &app,
+                    &instance_id,
+                    &InputEvent::TouchDown {
+                        x: x as f64,
+                        y: y as f64,
+                        pressure: 1.0,
+                    },
+                );
+                route_sync(&app, &instance_id, &InputEvent::TouchUp { pointer_id: 0 });
+            }
+        }
         if let Some(stream) = scrcpy_video::get_stream(&instance_id) {
             let (w, h) = stream.video_size();
             if w > 0 {
@@ -171,6 +217,12 @@ pub async fn send_swipe_event(
     duration_ms: u32,
 ) -> Result<()> {
     tauri::async_runtime::spawn_blocking(move || {
+        if sync_manager::is_active_master(&instance_id) {
+            let state = app.state::<AppState>();
+            sync_manager::replay_swipe(&instance_id, x1, y1, x2, y2, duration_ms, |sid| {
+                state.serial_of(sid).ok()
+            });
+        }
         if let Some(stream) = scrcpy_video::get_stream(&instance_id) {
             let (w, h) = stream.video_size();
             if w > 0 {
@@ -218,6 +270,14 @@ pub async fn send_key_event(
     down: bool,
 ) -> Result<()> {
     tauri::async_runtime::spawn_blocking(move || {
+        route_sync(
+            &app,
+            &instance_id,
+            &InputEvent::KeyEvent {
+                keycode: keycode.max(0) as u32,
+                down,
+            },
+        );
         if let Some(stream) = scrcpy_video::get_stream(&instance_id) {
             return stream.send_control(&ControlMessage::InjectKeycode {
                 action: if down { 0 } else { 1 },
@@ -243,6 +303,11 @@ pub async fn send_key_event(
 #[tauri::command]
 pub async fn send_text_input(app: AppHandle, instance_id: String, text: String) -> Result<()> {
     tauri::async_runtime::spawn_blocking(move || {
+        route_sync(
+            &app,
+            &instance_id,
+            &InputEvent::TextInput { text: text.clone() },
+        );
         if let Some(stream) = scrcpy_video::get_stream(&instance_id) {
             return stream.send_control(&ControlMessage::InjectText { text });
         }

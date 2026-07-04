@@ -185,11 +185,22 @@ pub async fn start_instance(app: AppHandle, id: String) -> Result<Instance> {
             std::thread::spawn(move || {
                 let state = app2.state::<AppState>();
                 let update = match container_android::start(&vm_id) {
-                    Ok(vm) => InstanceUpdate {
-                        status: Some(if vm.android_ready { "running" } else { "error" }.into()),
-                        adb_serial: Some(vm.adb_endpoint),
-                        ..Default::default()
-                    },
+                    Ok(vm) => {
+                        // Reapply the stored proxy now that adb is up.
+                        if let Some(ep) = &vm.adb_endpoint {
+                            let proxy = state
+                                .db
+                                .get_instance(&id2)
+                                .ok()
+                                .and_then(|i| i.proxy_config);
+                            super::proxy::reapply_proxy(proxy.as_deref(), ep);
+                        }
+                        InstanceUpdate {
+                            status: Some(if vm.android_ready { "running" } else { "error" }.into()),
+                            adb_serial: Some(vm.adb_endpoint),
+                            ..Default::default()
+                        }
+                    }
                     Err(e) => {
                         log::warn!(target: "microvm", "Android VM boot failed: {e}");
                         InstanceUpdate {
@@ -256,6 +267,15 @@ pub async fn start_instance(app: AppHandle, id: String) -> Result<Instance> {
                 Ok(()) => "running",
                 Err(_) => "error",
             };
+            // Reapply the stored proxy once booted.
+            if result.is_ok() {
+                let proxy = state
+                    .db
+                    .get_instance(&id2)
+                    .ok()
+                    .and_then(|i| i.proxy_config);
+                super::proxy::reapply_proxy(proxy.as_deref(), &serial);
+            }
             let _ = state.db.update_instance(
                 &id2,
                 &InstanceUpdate {
@@ -488,6 +508,7 @@ pub async fn delete_device(app: AppHandle, id: String, delete_avd: bool) -> Resu
                 let _ = std::fs::remove_dir_all(&dir);
             }
             state.db.delete_instance(&id)?;
+            crate::core::sync_manager::forget_instance(&id);
             emit_changed(&app);
             return Ok(());
         }
@@ -507,6 +528,7 @@ pub async fn delete_device(app: AppHandle, id: String, delete_avd: bool) -> Resu
             avd::delete_avd(&inst.avd_name)?;
         }
         state.db.delete_instance(&id)?;
+        crate::core::sync_manager::forget_instance(&id);
         emit_changed(&app);
         Ok(())
     })

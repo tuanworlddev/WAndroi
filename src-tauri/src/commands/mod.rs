@@ -6,5 +6,7 @@ pub mod instances;
 pub mod keymaps;
 pub mod logs;
 pub mod microvm;
+pub mod proxy;
 pub mod sdk;
 pub mod stream;
+pub mod sync;
