@@ -15,6 +15,7 @@ import {
 import { Card, Button, EmptyState, Spinner } from "../components/ui";
 import StatusDot from "../components/StatusDot";
 import CreateDeviceModal from "../components/CreateDeviceModal";
+import ScreenTools from "../components/ScreenTools";
 
 function InstanceRow({ inst }: { inst: Instance }) {
   const [busy, setBusy] = useState(false);
@@ -114,6 +115,12 @@ function InstanceRow({ inst }: { inst: Instance }) {
           </Button>
         </div>
       </div>
+
+      {inst.status === "running" && (
+        <div className="mt-2 ml-5">
+          <ScreenTools instanceId={inst.id} />
+        </div>
+      )}
 
       {showAdvanced && (
         <div className="mt-2 ml-5 space-y-2 rounded-lg bg-gray-50 p-3 text-xs dark:bg-gray-800/50">

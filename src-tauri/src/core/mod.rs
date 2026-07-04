@@ -6,3 +6,4 @@ pub mod db;
 pub mod emulator_manager;
 pub mod error;
 pub mod exec;
+pub mod logging;

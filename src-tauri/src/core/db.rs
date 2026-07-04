@@ -55,6 +55,26 @@ pub struct InstanceUpdate {
     pub dpi: Option<i64>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeyMapping {
+    pub id: String,
+    pub key: String,
+    pub kind: String, // "tap" | "swipe" | "hold"
+    pub x: i64,
+    pub y: i64,
+    pub x2: Option<i64>,
+    pub y2: Option<i64>,
+    pub duration_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeymapProfile {
+    pub id: String,
+    pub name: String,
+    pub package: String,
+    pub mappings: Vec<KeyMapping>,
+}
+
 pub struct Db {
     conn: Mutex<Connection>,
 }
@@ -232,6 +252,63 @@ impl Db {
         Ok(())
     }
 
+    // ---- keymap profiles ----
+
+    pub fn list_keymap_profiles(&self) -> Result<Vec<KeymapProfile>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt =
+            conn.prepare("SELECT id, name, package, mappings_json FROM keymap_profiles")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut profiles = Vec::new();
+        for row in rows {
+            let (id, name, package, json) = row?;
+            profiles.push(KeymapProfile {
+                id,
+                name,
+                package,
+                mappings: serde_json::from_str(&json).unwrap_or_default(),
+            });
+        }
+        Ok(profiles)
+    }
+
+    pub fn save_keymap_profile(&self, profile: &KeymapProfile) -> Result<KeymapProfile> {
+        let id = if profile.id.is_empty() {
+            uuid::Uuid::new_v4().to_string()
+        } else {
+            profile.id.clone()
+        };
+        let json = serde_json::to_string(&profile.mappings)
+            .map_err(|e| Error::Other(format!("mappings serialize: {e}")))?;
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO keymap_profiles (id, name, package, mappings_json)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(id) DO UPDATE SET
+               name = excluded.name,
+               package = excluded.package,
+               mappings_json = excluded.mappings_json",
+            params![id, profile.name, profile.package, json],
+        )?;
+        Ok(KeymapProfile {
+            id,
+            ..profile.clone()
+        })
+    }
+
+    pub fn delete_keymap_profile(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM keymap_profiles WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
     // ---- settings ----
 
     pub fn get_settings(&self) -> Result<HashMap<String, String>> {
@@ -331,6 +408,45 @@ mod tests {
         let s = db.get_settings().unwrap();
         assert_eq!(s.get("theme").map(String::as_str), Some("light"));
         assert_eq!(s.len(), 2);
+    }
+
+    #[test]
+    fn keymap_profile_roundtrip() {
+        let db = Db::open_in_memory().unwrap();
+        let saved = db
+            .save_keymap_profile(&KeymapProfile {
+                id: String::new(),
+                name: "WASD".into(),
+                package: "com.example.game".into(),
+                mappings: vec![KeyMapping {
+                    id: "m1".into(),
+                    key: "w".into(),
+                    kind: "hold".into(),
+                    x: 540,
+                    y: 800,
+                    x2: None,
+                    y2: None,
+                    duration_ms: Some(100),
+                }],
+            })
+            .unwrap();
+        assert!(!saved.id.is_empty());
+
+        let listed = db.list_keymap_profiles().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].mappings.len(), 1);
+        assert_eq!(listed[0].mappings[0].key, "w");
+
+        // Upsert by id
+        let mut updated = saved.clone();
+        updated.name = "WASD v2".into();
+        db.save_keymap_profile(&updated).unwrap();
+        let listed = db.list_keymap_profiles().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "WASD v2");
+
+        db.delete_keymap_profile(&saved.id).unwrap();
+        assert!(db.list_keymap_profiles().unwrap().is_empty());
     }
 
     #[test]

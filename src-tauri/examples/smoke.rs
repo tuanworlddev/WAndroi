@@ -75,7 +75,11 @@ fn main() {
     )
     .unwrap_or_default();
     let target_ok = !ini.contains("target=android-0") && ini.contains("target=android-");
-    check("ini-target-patched", target_ok, format!(" — {}", ini.trim().replace('\n', " | ")));
+    check(
+        "ini-target-patched",
+        target_ok,
+        format!(" — {}", ini.trim().replace('\n', " | ")),
+    );
     let cfg = avd_mgr.get_avd_config(AVD).unwrap_or_default();
     check(
         "config-hw-profile",
@@ -122,9 +126,15 @@ fn main() {
     if booted.is_ok() {
         // 5. Health + adb ops
         let health = emu::health_check(&adb, Some(&serial), Some(pid));
-        check("health-running", health == emu::Health::Running, format!(" — {health:?}"));
+        check(
+            "health-running",
+            health == emu::Health::Running,
+            format!(" — {health:?}"),
+        );
 
-        let abi = adb.get_prop(&serial, "ro.product.cpu.abi").unwrap_or_default();
+        let abi = adb
+            .get_prop(&serial, "ro.product.cpu.abi")
+            .unwrap_or_default();
         check("abi-arm64", abi == "arm64-v8a", format!(" — {abi}"));
 
         let play = adb.open_play_store(&serial);
@@ -133,15 +143,30 @@ fn main() {
         // push/pull roundtrip
         let tmp = std::env::temp_dir().join("wandroid_smoke.txt");
         std::fs::write(&tmp, "wandroid smoke test").unwrap();
-        let push = adb.push_file(&serial, &tmp.to_string_lossy(), "/sdcard/Download/wandroid_smoke.txt");
+        let push = adb.push_file(
+            &serial,
+            &tmp.to_string_lossy(),
+            "/sdcard/Download/wandroid_smoke.txt",
+        );
         let pulled = std::env::temp_dir().join("wandroid_smoke_pulled.txt");
         let _ = std::fs::remove_file(&pulled);
-        let pull = adb.pull_file(&serial, "/sdcard/Download/wandroid_smoke.txt", &pulled.to_string_lossy());
-        let roundtrip = std::fs::read_to_string(&pulled).unwrap_or_default() == "wandroid smoke test";
-        check("push-pull-roundtrip", push.is_ok() && pull.is_ok() && roundtrip, String::new());
+        let pull = adb.pull_file(
+            &serial,
+            "/sdcard/Download/wandroid_smoke.txt",
+            &pulled.to_string_lossy(),
+        );
+        let roundtrip =
+            std::fs::read_to_string(&pulled).unwrap_or_default() == "wandroid smoke test";
+        check(
+            "push-pull-roundtrip",
+            push.is_ok() && pull.is_ok() && roundtrip,
+            String::new(),
+        );
 
         // dir listing sees the pushed file
-        let listing = adb.list_dir(&serial, "/sdcard/Download").unwrap_or_default();
+        let listing = adb
+            .list_dir(&serial, "/sdcard/Download")
+            .unwrap_or_default();
         check(
             "list-dir",
             listing.iter().any(|f| f.name == "wandroid_smoke.txt"),
@@ -153,11 +178,15 @@ fn main() {
         let shot = std::env::temp_dir().join("wandroid_smoke.png");
         let _ = std::fs::remove_file(&shot);
         let sc = adb.screenshot(&serial, &shot.to_string_lossy());
-        let png_ok = std::fs::read(&shot).map(|b| b.len() > 10_000).unwrap_or(false);
+        let png_ok = std::fs::read(&shot)
+            .map(|b| b.len() > 10_000)
+            .unwrap_or(false);
         check("screenshot", sc.is_ok() && png_ok, format!(" — {shot:?}"));
 
         // package list
-        let apps = adb.list_installed_packages(&serial, true).unwrap_or_default();
+        let apps = adb
+            .list_installed_packages(&serial, true)
+            .unwrap_or_default();
         check(
             "package-list",
             apps.iter().any(|a| a.package == "com.android.vending"),
@@ -165,7 +194,11 @@ fn main() {
         );
 
         // input
-        check("input-tap", adb.input_tap(&serial, 540, 960).is_ok(), String::new());
+        check(
+            "input-tap",
+            adb.input_tap(&serial, 540, 960).is_ok(),
+            String::new(),
+        );
 
         // 6. Graceful stop
         let stop = adb.emu_kill(&serial);
@@ -177,13 +210,19 @@ fn main() {
             }
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
-        check("graceful-stop", stop.is_ok() && gone, format!(" — pid {pid} exited={gone}"));
+        check(
+            "graceful-stop",
+            stop.is_ok() && gone,
+            format!(" — pid {pid} exited={gone}"),
+        );
     }
 
     // 7. Clone (on the stopped AVD), then cleanup
     let clone = avd_mgr.clone_avd(AVD, "wandroid_smoke_clone");
     check("clone-avd", clone.is_ok(), format!(" — {clone:?}"));
-    let clone_cfg = avd_mgr.get_avd_config("wandroid_smoke_clone").unwrap_or_default();
+    let clone_cfg = avd_mgr
+        .get_avd_config("wandroid_smoke_clone")
+        .unwrap_or_default();
     check(
         "clone-has-config",
         clone_cfg.get("hw.ramSize").map(String::as_str) == Some("2048"),
@@ -194,7 +233,11 @@ fn main() {
     if !keep {
         let d1 = avd_mgr.delete_avd("wandroid_smoke_clone");
         let d2 = avd_mgr.delete_avd(AVD);
-        check("cleanup", d1.is_ok() && d2.is_ok(), format!(" — {d1:?} {d2:?}"));
+        check(
+            "cleanup",
+            d1.is_ok() && d2.is_ok(),
+            format!(" — {d1:?} {d2:?}"),
+        );
     }
 
     println!();

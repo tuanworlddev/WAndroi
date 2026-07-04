@@ -3,14 +3,17 @@ import { listen } from "@tauri-apps/api/event";
 import { useApp } from "./store";
 import {
   getSdkStatus,
+  getSettings,
   listInstances,
   refreshInstances,
   uiLog,
   errorMessage,
 } from "./api";
+import { applyTheme, watchSystemTheme } from "./theme";
 import Sidebar from "./components/Sidebar";
 import TopBar from "./components/TopBar";
 import LogDrawer from "./components/LogDrawer";
+import SetupWizard from "./components/SetupWizard";
 import Dashboard from "./pages/Dashboard";
 import Instances from "./pages/Instances";
 import Apps from "./pages/Apps";
@@ -35,6 +38,20 @@ export default function App() {
   const PageComponent = PAGES[page];
 
   const setInstances = useApp((s) => s.setInstances);
+  const setSettings = useApp((s) => s.setSettings);
+
+  useEffect(() => {
+    getSettings()
+      .then((s) => {
+        setSettings(s);
+        applyTheme(s.theme ?? "system");
+      })
+      .catch(console.error);
+    const unwatch = watchSystemTheme(
+      () => useApp.getState().settings.theme ?? "system",
+    );
+    return unwatch;
+  }, [setSettings]);
 
   useEffect(() => {
     getSdkStatus()
@@ -76,6 +93,7 @@ export default function App() {
         </main>
         <LogDrawer />
       </div>
+      <SetupWizard />
     </div>
   );
 }

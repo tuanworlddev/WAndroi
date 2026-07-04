@@ -9,6 +9,7 @@ use commands::sdk::AppState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    core::logging::init();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -53,6 +54,14 @@ pub fn run() {
             commands::adb::adb_input_swipe,
             commands::adb::adb_shell_command,
             commands::adb::get_operation_history,
+            commands::host::copy_image_to_clipboard,
+            commands::host::reveal_in_finder,
+            commands::host::read_image_base64,
+            commands::keymaps::list_keymap_profiles,
+            commands::keymaps::save_keymap_profile,
+            commands::keymaps::delete_keymap_profile,
+            commands::logs::read_log_tail,
+            commands::logs::export_logs,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
