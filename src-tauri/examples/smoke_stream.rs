@@ -153,7 +153,7 @@ fn main() {
         "sps-pps-config",
         configs.load(Ordering::Relaxed) >= 1
             && config.starts_with(&[0, 0, 0, 1])
-            && config.iter().nth(4).map(|b| b & 0x1F) == Some(7), // SPS NAL
+            && config.get(4).map(|b| b & 0x1F) == Some(7), // SPS NAL
         format!(
             " — {} bytes, head={:02x?}",
             config.len(),
