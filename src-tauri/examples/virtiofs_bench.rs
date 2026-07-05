@@ -36,7 +36,18 @@ bench() { # $1 label  $2 dir
   echo "BENCH $1 seqwrite1g: $(dd if=/dev/zero of=$d/big bs=1M count=1024 conv=fsync 2>&1 | tail -1)"
   sync; echo 3 > /proc/sys/vm/drop_caches
   echo "BENCH $1 seqread1g: $(dd if=$d/big of=/dev/null bs=1M 2>&1 | tail -1)"
-  echo "BENCH $1 syncwrite4k_x500: $(dd if=/dev/zero of=$d/small bs=4k count=500 oflag=sync 2>&1 | tail -1)"
+  # Small-op/metadata path (where virtiofs FUSE round-trips hurt): 300 create+
+  # write4k+fsync cycles, timed via /proc/uptime (busybox has no oflag=sync).
+  t0=$(cut -d' ' -f1 /proc/uptime)
+  i=0; while [ $i -lt 300 ]; do dd if=/dev/zero of=$d/f$i bs=4k count=1 conv=fsync 2>/dev/null; i=$((i+1)); done
+  t1=$(cut -d' ' -f1 /proc/uptime)
+  echo "BENCH $1 create4kfsync_x300: $(awk "BEGIN{d=$t1-$t0; printf \"%.2f s (%.0f ops/s)\", d, 300/d}")"
+  # metadata: stat all 300 back after a cache drop
+  sync; echo 3 > /proc/sys/vm/drop_caches
+  t0=$(cut -d' ' -f1 /proc/uptime)
+  ls -la "$d" >/dev/null 2>&1
+  t1=$(cut -d' ' -f1 /proc/uptime)
+  echo "BENCH $1 stat300_cold: $(awk "BEGIN{printf \"%.3f s\", $t1-$t0}")"
   rm -rf "$d"
 }
 bench blk /blk

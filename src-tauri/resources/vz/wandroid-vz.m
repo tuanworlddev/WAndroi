@@ -301,6 +301,7 @@ int main(int argc, const char **argv) {
 
         // Optional positional disk (argv[6] unless it's a --flag), then flags.
         NSString *disk = nil, *ctlPath = nil, *stateDir = nil, *restorePath = nil;
+        const char *diskSync = NULL; // --disk-sync full|fsync|none
         NSMutableArray<NSString *> *shares = [NSMutableArray array];
         int i = 6;
         if (argc > 6 && strncmp(argv[6], "--", 2) != 0 && strlen(argv[6]) > 0) {
@@ -317,6 +318,8 @@ int main(int argc, const char **argv) {
                 restorePath = [NSString stringWithUTF8String:argv[++i]];
             else if ([a isEqualToString:@"--share"] && i + 1 < argc)
                 [shares addObject:[NSString stringWithUTF8String:argv[++i]]];
+            else if ([a isEqualToString:@"--disk-sync"] && i + 1 < argc)
+                diskSync = argv[++i];
             else {
                 fprintf(stderr, "[vz] unknown option: %s\n", a.UTF8String);
                 return 2;
@@ -386,8 +389,26 @@ int main(int argc, const char **argv) {
 
         if (disk) {
             NSError *de = nil;
-            VZDiskImageStorageDeviceAttachment *da = [[VZDiskImageStorageDeviceAttachment alloc]
-                initWithURL:[NSURL fileURLWithPath:disk] readOnly:NO error:&de];
+            VZDiskImageStorageDeviceAttachment *da;
+            if (diskSync) {
+                // Relaxed host sync for DISPOSABLE instance disks: guest fsync
+                // stops forcing an APFS flush of the backing image, which turns
+                // fsync-heavy Android I/O from ~100 ops/s into RAM-speed. A host
+                // crash may lose recent writes — fine for recreatable instances,
+                // NOT for the base image (caller's choice via --disk-sync).
+                VZDiskImageSynchronizationMode m = VZDiskImageSynchronizationModeFull;
+                if (!strcmp(diskSync, "fsync")) m = VZDiskImageSynchronizationModeFsync;
+                else if (!strcmp(diskSync, "none")) m = VZDiskImageSynchronizationModeNone;
+                da = [[VZDiskImageStorageDeviceAttachment alloc]
+                    initWithURL:[NSURL fileURLWithPath:disk]
+                       readOnly:NO
+                    cachingMode:VZDiskImageCachingModeAutomatic
+            synchronizationMode:m
+                          error:&de];
+            } else {
+                da = [[VZDiskImageStorageDeviceAttachment alloc]
+                    initWithURL:[NSURL fileURLWithPath:disk] readOnly:NO error:&de];
+            }
             if (da) cfg.storageDevices = @[[[VZVirtioBlockDeviceConfiguration alloc] initWithAttachment:da]];
             else fprintf(stderr, "[vz] disk attach failed: %s\n", de.localizedDescription.UTF8String);
         }
