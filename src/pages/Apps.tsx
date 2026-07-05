@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { InstalledApp } from "../types";
 import { adb, errorMessage, notify } from "../api";
+import { useApp } from "../store";
 import { Package, RefreshCw } from "lucide-react";
 import { Card, Button, EmptyState, Spinner } from "../components/ui";
 import InstanceSelector from "../components/InstanceSelector";
@@ -76,6 +77,10 @@ export default function Apps() {
   const [loading, setLoading] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  // Installs target EVERY running device at once, so we count them for the UI.
+  const runningCount = useApp(
+    (s) => s.instances.filter((i) => i.status === "running").length,
+  );
 
   const refresh = useCallback(async () => {
     if (!instanceId) {
@@ -104,9 +109,9 @@ export default function Apps() {
     refresh();
   }, [refresh]);
 
+  // Install dropped/picked APKs on EVERY running device at once.
   const installFiles = useCallback(
     async (paths: string[]) => {
-      if (!instanceId) return;
       const apks = paths.filter((p) => p.toLowerCase().endsWith(".apk"));
       if (apks.length === 0) {
         notify("info", "Drop .apk files to install");
@@ -114,18 +119,31 @@ export default function Apps() {
       }
       setInstalling(true);
       for (const apk of apks) {
+        const fileName = apk.split("/").pop();
         try {
-          notify("info", `Installing ${apk.split("/").pop()}…`);
-          await adb.installApk(instanceId, apk);
-          notify("success", `Installed ${apk.split("/").pop()}`);
+          notify("info", `Installing ${fileName} on all running devices…`);
+          const results = await adb.installApkAll(apk);
+          const ok = results.filter((r) => r.ok).length;
+          const failed = results.filter((r) => !r.ok);
+          if (failed.length === 0) {
+            notify("success", `Installed ${fileName} on ${ok} device(s)`);
+          } else {
+            notify(
+              ok > 0 ? "info" : "error",
+              `${fileName}: ${ok} ok, ${failed.length} failed — ${failed
+                .map((f) => f.name)
+                .join(", ")}`,
+            );
+          }
         } catch (e) {
+          // Whole-op failure (e.g. no running devices).
           notify("error", errorMessage(e));
         }
       }
       setInstalling(false);
       refresh();
     },
-    [instanceId, refresh],
+    [refresh],
   );
 
   // Native OS file drag & drop (Tauri webview event carries real paths).
@@ -153,80 +171,84 @@ export default function Apps() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold">Apps</h1>
-        <InstanceSelector value={instanceId} onChange={setInstanceId} />
-      </div>
+      <h1 className="text-lg font-semibold">Apps</h1>
 
-      {!instanceId ? (
-        <Card>
-          <EmptyState
-            icon={<Package />}
-            title="No running device"
-            hint="Start a device on the Instances page to manage its apps."
-          />
-        </Card>
-      ) : (
-        <>
-          <Card>
-            <div
-              className={`flex items-center justify-between rounded-lg border-2 border-dashed p-2 transition-colors ${
-                dragOver
-                  ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950"
-                  : "border-transparent"
-              }`}
-            >
-              <div>
-                <div className="text-sm font-medium">Install APK</div>
-                <div className="text-xs text-gray-400">
-                  Drop .apk files anywhere, or pick one
-                </div>
-              </div>
-              <Button onClick={pickApk} disabled={installing}>
-                {installing ? <Spinner /> : "Choose APK…"}
-              </Button>
+      {/* Install targets EVERY running device at once — no per-device pick. */}
+      <Card>
+        <div
+          className={`flex items-center justify-between rounded-lg border-2 border-dashed p-2 transition-colors ${
+            dragOver
+              ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950"
+              : "border-transparent"
+          }`}
+        >
+          <div>
+            <div className="text-sm font-medium">
+              Install APK on all devices
             </div>
-          </Card>
+            <div className="text-xs text-gray-400">
+              Drop .apk files anywhere, or pick one —{" "}
+              {runningCount === 0
+                ? "no devices are running yet"
+                : `installs on all ${runningCount} running device${runningCount === 1 ? "" : "s"} at once`}
+            </div>
+          </div>
+          <Button onClick={pickApk} disabled={installing || runningCount === 0}>
+            {installing ? <Spinner /> : "Choose APK…"}
+          </Button>
+        </div>
+      </Card>
 
-          <p className="px-1 text-xs text-gray-400">
-            Devices run Waydroid without Google Play / GApps, so there's no Play
-            Store — install apps by sideloading an APK (download one in the
-            device's browser on the Display tab, or drop a .apk here).
-          </p>
+      <p className="px-1 text-xs text-gray-400">
+        Devices run Waydroid without Google Play / GApps, so there's no Play
+        Store — install apps by sideloading an APK. Dropping or picking a .apk
+        here installs it on every running device at once; only running devices
+        receive it.
+      </p>
 
-          <Card
-            title={`Installed apps${apps ? ` (${apps.length})` : ""}`}
-            actions={
+      <Card
+        title="Installed apps"
+        actions={
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-gray-400">View device:</span>
+            <InstanceSelector value={instanceId} onChange={setInstanceId} />
+            {instanceId && (
               <Button onClick={refresh} disabled={loading}>
                 {loading ? <Spinner /> : <RefreshCw className="size-3.5" />}
               </Button>
-            }
-          >
-            {apps === null || loading ? (
-              <div className="flex items-center gap-2 py-6 text-sm text-gray-500">
-                <Spinner /> Loading apps…
-              </div>
-            ) : apps.length === 0 ? (
-              <EmptyState
-                icon={<Package />}
-                title="No user apps installed"
-                hint="Sideload an APK — drop a .apk here or download one in the browser."
-              />
-            ) : (
-              <ul className="divide-y divide-gray-100 dark:divide-gray-800">
-                {apps.map((app) => (
-                  <AppRow
-                    key={app.package}
-                    app={app}
-                    instanceId={instanceId}
-                    onChanged={refresh}
-                  />
-                ))}
-              </ul>
             )}
-          </Card>
-        </>
-      )}
+          </div>
+        }
+      >
+        {!instanceId ? (
+          <EmptyState
+            icon={<Package />}
+            title="Pick a device to see its apps"
+            hint="Installs above hit every running device; choose one here to view or launch/uninstall its apps."
+          />
+        ) : apps === null || loading ? (
+          <div className="flex items-center gap-2 py-6 text-sm text-gray-500">
+            <Spinner /> Loading apps…
+          </div>
+        ) : apps.length === 0 ? (
+          <EmptyState
+            icon={<Package />}
+            title="No user apps installed"
+            hint="Sideload an APK above — it installs on every running device."
+          />
+        ) : (
+          <ul className="divide-y divide-gray-100 dark:divide-gray-800">
+            {apps.map((app) => (
+              <AppRow
+                key={app.package}
+                app={app}
+                instanceId={instanceId}
+                onChanged={refresh}
+              />
+            ))}
+          </ul>
+        )}
+      </Card>
     </div>
   );
 }

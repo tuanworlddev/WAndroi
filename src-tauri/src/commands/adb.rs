@@ -32,6 +32,80 @@ pub async fn adb_install_apk(app: AppHandle, instance_id: String, apk_path: Stri
     .await
 }
 
+/// Per-device outcome of a bulk install.
+#[derive(serde::Serialize)]
+pub struct BulkInstallResult {
+    pub instance_id: String,
+    pub name: String,
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
+/// Install an APK on EVERY running device at once (in parallel). Stopped /
+/// booting / parked devices are skipped — adb needs a live connection. Returns
+/// one result per targeted device; never fails as a whole unless there are no
+/// running devices.
+#[tauri::command]
+pub async fn adb_install_apk_all(
+    app: AppHandle,
+    apk_path: String,
+) -> Result<Vec<BulkInstallResult>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let adb_path = state.adb()?.adb_path;
+        // (id, name, serial) for every running device.
+        let targets: Vec<(String, String, String)> = state
+            .db
+            .list_instances()?
+            .into_iter()
+            .filter(|i| i.status == "running")
+            .filter_map(|i| i.adb_serial.clone().map(|s| (i.id, i.name, s)))
+            .collect();
+        if targets.is_empty() {
+            return Err(Error::Other(
+                "no running devices — start at least one device first".into(),
+            ));
+        }
+        // Foreground op → keep every target Active so auto-management won't park
+        // it mid-install.
+        for (id, _, _) in &targets {
+            crate::core::background_loop::mark_interaction(id);
+        }
+        // One thread per device: an APK install is a blocking process spawn, so
+        // installing to N devices in parallel is ~N× faster than in sequence.
+        let handles: Vec<_> = targets
+            .into_iter()
+            .map(|(id, name, serial)| {
+                let adb = crate::core::adb::Adb::new(adb_path.clone());
+                let apk = apk_path.clone();
+                std::thread::spawn(move || {
+                    let res = adb.install_apk(&serial, &apk);
+                    BulkInstallResult {
+                        instance_id: id,
+                        name,
+                        ok: res.is_ok(),
+                        error: res.err().map(|e| e.to_string()),
+                    }
+                })
+            })
+            .collect();
+        let results = handles
+            .into_iter()
+            .map(|h| {
+                h.join().unwrap_or_else(|_| BulkInstallResult {
+                    instance_id: String::new(),
+                    name: "?".into(),
+                    ok: false,
+                    error: Some("install thread panicked".into()),
+                })
+            })
+            .collect();
+        Ok(results)
+    })
+    .await
+    .map_err(|e| Error::Other(e.to_string()))?
+}
+
 #[tauri::command]
 pub async fn adb_uninstall_package(
     app: AppHandle,

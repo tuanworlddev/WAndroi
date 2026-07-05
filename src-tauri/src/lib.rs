@@ -46,6 +46,7 @@ pub fn run() {
             commands::snapshot::restore_instance_snapshot,
             commands::snapshot::delete_snapshot,
             commands::adb::adb_install_apk,
+            commands::adb::adb_install_apk_all,
             commands::adb::adb_uninstall_package,
             commands::adb::adb_list_apps,
             commands::adb::adb_app_version,

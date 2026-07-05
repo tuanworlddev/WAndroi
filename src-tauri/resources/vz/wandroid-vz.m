@@ -303,6 +303,7 @@ int main(int argc, const char **argv) {
         NSString *disk = nil, *ctlPath = nil, *stateDir = nil, *restorePath = nil;
         const char *diskSync = NULL; // --disk-sync full|fsync|none
         NSMutableArray<NSString *> *shares = [NSMutableArray array];
+        NSMutableArray<NSString *> *dataDisks = [NSMutableArray array]; // --disk extra virtio-blk
         int i = 6;
         if (argc > 6 && strncmp(argv[6], "--", 2) != 0 && strlen(argv[6]) > 0) {
             disk = [NSString stringWithUTF8String:argv[6]];
@@ -320,6 +321,8 @@ int main(int argc, const char **argv) {
                 [shares addObject:[NSString stringWithUTF8String:argv[++i]]];
             else if ([a isEqualToString:@"--disk-sync"] && i + 1 < argc)
                 diskSync = argv[++i];
+            else if ([a isEqualToString:@"--disk"] && i + 1 < argc)
+                [dataDisks addObject:[NSString stringWithUTF8String:argv[++i]]];
             else {
                 fprintf(stderr, "[vz] unknown option: %s\n", a.UTF8String);
                 return 2;
@@ -411,6 +414,22 @@ int main(int argc, const char **argv) {
             }
             if (da) cfg.storageDevices = @[[[VZVirtioBlockDeviceConfiguration alloc] initWithAttachment:da]];
             else fprintf(stderr, "[vz] disk attach failed: %s\n", de.localizedDescription.UTF8String);
+        }
+
+        // Extra data disks (--disk, research/blk-baseline): appended as further
+        // virtio-blk devices (/dev/vdb, …). readOnly:NO, automatic caching — the
+        // default, so this measures the same host-UBC path the rootfs uses.
+        if (dataDisks.count) {
+            NSMutableArray *storage = [NSMutableArray arrayWithArray:cfg.storageDevices ?: @[]];
+            for (NSString *dp in dataDisks) {
+                NSError *de = nil;
+                VZDiskImageStorageDeviceAttachment *da = [[VZDiskImageStorageDeviceAttachment alloc]
+                    initWithURL:[NSURL fileURLWithPath:dp] readOnly:NO error:&de];
+                if (da) [storage addObject:[[VZVirtioBlockDeviceConfiguration alloc] initWithAttachment:da]];
+                else fprintf(stderr, "[vz] --disk attach failed (%s): %s\n",
+                             dp.UTF8String, de.localizedDescription.UTF8String);
+            }
+            cfg.storageDevices = storage;
         }
 
         VZVirtioSocketDeviceConfiguration *vsock = [[VZVirtioSocketDeviceConfiguration alloc] init];

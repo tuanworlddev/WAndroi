@@ -154,9 +154,19 @@ export const updateSetting = (key: string, value: string) =>
 
 // ---- ADB ----
 
+export interface BulkInstallResult {
+  instance_id: string;
+  name: string;
+  ok: boolean;
+  error: string | null;
+}
+
 export const adb = {
   installApk: (instanceId: string, apkPath: string) =>
     invoke<void>("adb_install_apk", { instanceId, apkPath }),
+  /** Install an APK on every running device at once (parallel). */
+  installApkAll: (apkPath: string) =>
+    invoke<BulkInstallResult[]>("adb_install_apk_all", { apkPath }),
   uninstall: (instanceId: string, pkg: string) =>
     invoke<void>("adb_uninstall_package", { instanceId, package: pkg }),
   listApps: (instanceId: string, includeSystem = false) =>
