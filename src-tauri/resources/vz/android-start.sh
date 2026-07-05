@@ -186,6 +186,17 @@ if [ "$BC" != "1" ]; then
   T=$(ls -t /root/.local/share/waydroid/data/tombstones/tombstone_[0-9]* //.local/share/waydroid/data/tombstones/tombstone_[0-9]* 2>/dev/null | grep -v '\.pb' | head -1)
   echo "--- newest tombstone: $T ---"; grep -aE "Cmdline|Abort message|core-oj|/apex|/mnt/apex" "$T" 2>/dev/null | head -4
 fi
+# Mark the device provisioned + setup-complete. VANILLA has no setup wizard, so
+# on a fresh /data these flags start 0 and Android shows com.android.settings
+# FallbackHome — an EMPTY BLACK screen — instead of the launcher until the
+# handoff completes. Under multi-instance boot contention the handoff can race
+# and one clone gets stuck on FallbackHome (observed live: 1 of 3 black). Setting
+# these makes HOME resolve to the real launcher deterministically. Idempotent.
+if [ "$BC" = "1" ]; then
+  waydroid shell -- settings put global device_provisioned 1 2>/dev/null
+  waydroid shell -- settings put secure user_setup_complete 1 2>/dev/null
+  echo "PROVISIONED_FLAGS_SET dp=$(waydroid shell -- settings get global device_provisioned 2>/dev/null | tr -d '\r')"
+fi
 # Authorize the host adb key (Android ro.adb.secure=1 → adbd needs the host's
 # public key in /data/misc/adb/adb_keys since there's no UI to tap "Allow").
 if [ -f /adbkey.pub ]; then
