@@ -21,6 +21,7 @@ pub mod qcow2_manager;
 pub mod scrcpy_control;
 pub mod scrcpy_video;
 pub mod sdk_internal;
+pub mod snapshot_manager;
 pub mod sync_manager;
 pub mod vnc_video;
 pub mod vsock_adb_proxy;

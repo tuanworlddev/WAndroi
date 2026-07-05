@@ -194,11 +194,51 @@ pub async fn start_instance(app: AppHandle, id: String) -> Result<Instance> {
             let app2 = app.clone();
             let id2 = id.clone();
             let vm_id = inst.avd_name.clone();
-            let mem_mb = inst.ram_mb.max(1536) as u64;
+            let mem_mb = inst.ram_mb.max(1024) as u64;
             let boot_updated_at = booting.updated_at.clone();
+            let use_snapshot = fast_snapshot_enabled(&state);
             std::thread::spawn(move || {
                 let state = app2.state::<AppState>();
-                let result = container_android::start(&vm_id, mem_mb);
+                // Fast path: restore the suspend snapshot (sub-second) when one
+                // exists and is fresh; any restore problem deletes it and falls
+                // through to a clean cold boot.
+                let mut restored = false;
+                let result = if use_snapshot
+                    && crate::core::snapshot_manager::status(&vm_id).exists
+                {
+                    match container_android::start_from_snapshot(&vm_id, mem_mb) {
+                        Ok(vm) => {
+                            restored = true;
+                            Ok(vm)
+                        }
+                        Err(e) => {
+                            log::info!(
+                                target: "snapshot",
+                                "restore of {vm_id} unavailable ({e}); cold booting"
+                            );
+                            container_android::start(&vm_id, mem_mb)
+                        }
+                    }
+                } else {
+                    container_android::start(&vm_id, mem_mb)
+                };
+                // After a successful COLD boot, save a snapshot in the
+                // background (pause ≈ 0.8 s once settled) so the NEXT start is
+                // instant even if the app quits without a clean stop.
+                if use_snapshot && !restored {
+                    if let Ok(vm) = &result {
+                        if vm.android_ready {
+                            let vm_id3 = vm_id.clone();
+                            std::thread::spawn(move || {
+                                std::thread::sleep(std::time::Duration::from_secs(8));
+                                match crate::core::snapshot_manager::save(&vm_id3, true) {
+                                    Ok(_) => log::info!(target: "snapshot", "post-boot snapshot saved for {vm_id3}"),
+                                    Err(e) => log::warn!(target: "snapshot", "post-boot snapshot of {vm_id3} failed: {e}"),
+                                }
+                            });
+                        }
+                    }
+                }
                 let should_finish = state
                     .db
                     .get_instance(&id2)
@@ -353,13 +393,35 @@ pub async fn start_instance(app: AppHandle, id: String) -> Result<Instance> {
     .map_err(|e| Error::Other(e.to_string()))?
 }
 
+/// Whether fast suspend/resume snapshots are enabled (Settings toggle,
+/// default ON — absence of the key means enabled).
+fn fast_snapshot_enabled(state: &AppState) -> bool {
+    state
+        .db
+        .get_settings()
+        .map(|s| s.get("fast_snapshot").map(|v| v != "false").unwrap_or(true))
+        .unwrap_or(true)
+}
+
 #[tauri::command]
 pub async fn stop_instance(app: AppHandle, id: String) -> Result<Instance> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let inst = state.db.get_instance(&id)?;
-        // microVM instances: power off the VZ VM + disconnect adb.
+        // microVM instances: power off the VZ VM + disconnect adb. With fast
+        // snapshots on, suspend first (pause → save → freeze disk, ~1 s) so the
+        // next start restores in under a second instead of a ~40 s cold boot.
         if inst.engine_type == "microvm" {
+            let vm_running = crate::core::microvm::status(&inst.avd_name)
+                .map(|v| v.running)
+                .unwrap_or(false);
+            if vm_running && fast_snapshot_enabled(&state) {
+                // Suspend: pause → save state → freeze disk. On failure just
+                // stop cold — a stop must never fail because a save did.
+                if let Err(e) = crate::core::snapshot_manager::save(&inst.avd_name, false) {
+                    log::warn!(target: "snapshot", "suspend of {} failed ({e}); stopping cold", inst.avd_name);
+                }
+            }
             container_android::stop(&inst.avd_name);
             vnc_video::stop_stream(&id);
             let updated = state.db.update_instance(

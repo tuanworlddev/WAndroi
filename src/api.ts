@@ -103,6 +103,22 @@ export interface StorageStats {
 }
 export const getStorageStats = () => invoke<StorageStats>("get_storage_stats");
 
+// Fast suspend/resume snapshots (Lightweight instances only).
+export interface SnapshotStatus {
+  exists: boolean;
+  fresh: boolean;
+  created_at: string | null;
+  state_bytes: number;
+}
+export const hasSnapshot = (id: string) =>
+  invoke<SnapshotStatus>("has_snapshot", { id });
+export const saveInstanceSnapshot = (id: string) =>
+  invoke<SnapshotStatus>("save_instance_snapshot", { id });
+export const restoreInstanceSnapshot = (id: string) =>
+  invoke<Instance>("restore_instance_snapshot", { id });
+export const deleteSnapshot = (id: string) =>
+  invoke<void>("delete_snapshot", { id });
+
 export const getAvdConfig = (id: string) =>
   invoke<Record<string, string>>("get_avd_config", { id });
 

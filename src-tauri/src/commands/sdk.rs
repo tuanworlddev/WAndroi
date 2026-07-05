@@ -67,10 +67,21 @@ impl AppState {
         Ok(self.db.get_instance(instance_id)?.engine_type)
     }
 
-    /// For a running microVM, the guest VM IP (its adb serial is `<ip>:5555`);
-    /// wayvnc for the embedded display listens on `<ip>:5900`.
+    /// For a running microVM, the guest VM IP — wayvnc for the embedded
+    /// display listens on `<ip>:5900`. Prefer the VM registry (authoritative;
+    /// the adb serial may be a vsock endpoint like `127.0.0.1:<port>` and no
+    /// longer carry the VM address), falling back to parsing the serial for
+    /// instances adopted from an older app run.
     pub fn microvm_ip_of(&self, instance_id: &str) -> Result<String> {
-        let serial = self.serial_of(instance_id)?;
+        let inst = self.db.get_instance(instance_id)?;
+        if let Some(ip) =
+            crate::core::microvm::status(&inst.avd_name).and_then(|vm| vm.guest_ip)
+        {
+            return Ok(ip);
+        }
+        let serial = inst.adb_serial.ok_or(Error::AdbOffline {
+            serial: format!("instance {} has no adb serial (not running?)", inst.name),
+        })?;
         Ok(serial.split(':').next().unwrap_or(&serial).to_string())
     }
 

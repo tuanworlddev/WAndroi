@@ -314,6 +314,116 @@ pub fn start(id: &str, memory_mb: u64) -> Result<AndroidVm> {
     Err(last.unwrap_or_else(|| Error::Other("Android VM failed to boot".into())))
 }
 
+/// Start `id` from its suspend snapshot instead of cold-booting: re-freeze the
+/// disk, VZ-restore the machine state (sub-second), then reattach adb. Errors
+/// when the snapshot is missing/stale/broken — the snapshot is already deleted
+/// by then and the caller falls back to [`start`] (cold boot).
+pub fn start_from_snapshot(id: &str, memory_mb: u64) -> Result<AndroidVm> {
+    let ram = memory_mb.clamp(1024, 8192);
+    let t0 = std::time::Instant::now();
+    let guest_ip = super::snapshot_manager::restore(id, ram)?;
+    let endpoint = format!("{guest_ip}:5555");
+
+    // Reattach adb: the guest's frozen TCP transports are dead; a fresh
+    // connect handshakes immediately. Retries cover the post-restore ARP
+    // window, plus one adb-server restart at half-time — a long-lived adb
+    // server can get its local-network connects denied by macOS
+    // (EHOSTUNREACH) while the guest is fine; a fresh server heals it.
+    let android_ready = wait_adb_boot_completed(&endpoint, std::time::Duration::from_secs(20));
+    if !android_ready {
+        // A restored-but-unreachable VM is worse than a cold boot: drop it and
+        // the snapshot so the caller's fallback path starts clean.
+        microvm::stop(id);
+        let _ = super::snapshot_manager::delete(id);
+        return Err(Error::Other(format!(
+            "restored VM {id} did not answer adb on {endpoint}"
+        )));
+    }
+    log::info!(
+        target: "snapshot",
+        "instance {id} restored from snapshot in {:.0} ms (adb {endpoint})",
+        t0.elapsed().as_secs_f64() * 1000.0
+    );
+    let vm = microvm::status(id)
+        .ok_or_else(|| Error::Other(format!("restored VM {id} vanished from registry")))?;
+    Ok(AndroidVm {
+        id: id.into(),
+        vm,
+        adb_endpoint: Some(endpoint),
+        android_ready: true,
+    })
+}
+
+/// Attach adb to a booted/restored VM: prefer the VSOCK transport (immune to
+/// NAT DHCP IP churn, ~4x faster pushes), fall back to TCP `<ip>:5555`.
+/// `try_vsock` is set when the guest advertised its vsock bridge
+/// (`VSOCK_ADB_UP` in the boot console) or on restores (the resumed guest kept
+/// whatever bridge it had; the fallback covers guests without one).
+/// Returns `(endpoint, android_ready)`.
+fn attach_adb(id: &str, guest_ip: &str, try_vsock: bool) -> (String, bool) {
+    if try_vsock {
+        if let Ok(port) = super::vsock_adb_proxy::pick_free_port() {
+            let ctl = microvm::ctl_sock_path(id);
+            match super::vsock_adb_proxy::start_forward(&ctl, port, 5555) {
+                Ok(ep) => {
+                    if wait_adb_boot_completed(&ep, std::time::Duration::from_secs(10)) {
+                        log::info!(target: "microvm", "adb transport for {id}: vsock ({ep})");
+                        return (ep, true);
+                    }
+                    log::warn!(
+                        target: "microvm",
+                        "vsock adb on {ep} did not come up for {id}; falling back to TCP"
+                    );
+                }
+                Err(e) => {
+                    log::warn!(target: "microvm", "vsock forward for {id} failed ({e}); using TCP");
+                }
+            }
+        }
+    }
+    let ep = format!("{guest_ip}:5555");
+    let ready = wait_adb_boot_completed(&ep, std::time::Duration::from_secs(20));
+    log::info!(
+        target: "microvm",
+        "adb transport for {id}: tcp ({ep}), ready={ready}"
+    );
+    (ep, ready)
+}
+
+/// Poll `adb connect` + `getprop sys.boot_completed` until ready. Restarts the
+/// adb server ONCE at half-timeout if nothing has connected (macOS can deny a
+/// long-lived server's local-network sockets with "No route to host").
+fn wait_adb_boot_completed(endpoint: &str, timeout: std::time::Duration) -> bool {
+    let adb = paths::adb_bin();
+    let t0 = std::time::Instant::now();
+    let mut server_restarted = false;
+    let _ = adb_disconnect(endpoint);
+    while t0.elapsed() < timeout {
+        let _ = adb_connect(endpoint);
+        let ready = exec::run(
+            &adb.to_string_lossy(),
+            &["-s", endpoint, "shell", "getprop", "sys.boot_completed"],
+            None,
+        )
+        .map(|o| o.stdout.trim() == "1")
+        .unwrap_or(false);
+        if ready {
+            return true;
+        }
+        if !server_restarted && t0.elapsed() > timeout / 2 {
+            server_restarted = true;
+            log::warn!(
+                target: "microvm",
+                "adb still not attached to {endpoint}; restarting the adb server once"
+            );
+            let _ = exec::run(&adb.to_string_lossy(), &["kill-server"], None);
+            let _ = exec::run(&adb.to_string_lossy(), &["start-server"], None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    false
+}
+
 /// Snappier UI on the GPU-less, software-rendered device: halve animation
 /// durations (also fewer frames for the software compositor to push over VNC).
 /// Goes through `adb shell` — which has a caller package identity —because

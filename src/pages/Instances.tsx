@@ -9,10 +9,12 @@ import {
   cloneDeviceBulk,
   getStorageStats,
   getHostResources,
+  hasSnapshot,
   setGpsLocation,
   openCamera,
   errorMessage,
   notify,
+  type SnapshotStatus,
   type StorageStats,
 } from "../api";
 import {
@@ -56,8 +58,18 @@ function InstanceRow({
   const [cloneName, setCloneName] = useState<string | null>(null);
   const [cloneCount, setCloneCount] = useState(1);
   const [gps, setGps] = useState({ lat: "21.0285", lng: "105.8542" });
+  const [snapshot, setSnapshot] = useState<SnapshotStatus | null>(null);
   const selectInstance = useApp((s) => s.selectInstance);
   const setPage = useApp((s) => s.setPage);
+
+  // Snapshot badge (Lightweight only): a fresh snapshot means the next start
+  // resumes in under a second. Re-check whenever the status flips.
+  useEffect(() => {
+    if (inst.engine_type !== "microvm") return;
+    hasSnapshot(inst.id)
+      .then(setSnapshot)
+      .catch(() => setSnapshot(null));
+  }, [inst.id, inst.engine_type, inst.status]);
 
   const act = async (fn: () => Promise<unknown>, okMsg?: string) => {
     setBusy(true);
@@ -125,8 +137,26 @@ function InstanceRow({
           <div className="text-xs text-gray-400">
             {inst.android_version ? `Android ${inst.android_version} · ` : ""}
             {inst.resolution_width}×{inst.resolution_height} ·{" "}
-            {Math.round(inst.ram_mb / 1024)} GB · {inst.cpu_cores} cores
+            {inst.ram_mb % 1024 === 0
+              ? `${inst.ram_mb / 1024} GB`
+              : `${(inst.ram_mb / 1024).toFixed(1)} GB`}{" "}
+            · {inst.cpu_cores} cores
             {inst.engine_type === "microvm" && " · no Google Play"}
+            {inst.engine_type === "microvm" &&
+              inst.status === "stopped" &&
+              (snapshot?.exists && snapshot.fresh ? (
+                <span
+                  className="ml-1 text-emerald-500"
+                  title="A suspend snapshot exists — the next start resumes in under a second"
+                >
+                  · ⚡ Snapshot ready
+                </span>
+              ) : (
+                <span title="No snapshot yet — the next start is a full boot, then a snapshot is saved automatically">
+                  {" "}
+                  · No snapshot
+                </span>
+              ))}
           </div>
         </div>
 

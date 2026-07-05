@@ -275,9 +275,24 @@ pub fn ensure_rootfs(config: &VmConfig, size_gb: u64) -> Result<PathBuf> {
     Ok(disk)
 }
 
+/// Restore-aware start options. `restore_state` relaunches from a VZ machine
+/// snapshot instead of cold-booting; `known_ip` pre-fills the guest IP for
+/// restored VMs (their console never re-prints the boot markers).
+#[derive(Debug, Default)]
+pub struct StartExtras {
+    pub restore_state: Option<PathBuf>,
+    pub known_ip: Option<String>,
+}
+
 /// Start a microVM and supervise it. Returns immediately after spawn; the
 /// console watcher fills in booted/guest_ip as the guest comes up.
 pub fn start(config: &VmConfig) -> Result<VmStatus> {
+    start_with(config, StartExtras::default())
+}
+
+/// [`start`] with restore support — the registry, reaper, console watcher and
+/// [`stop`] all work identically for restored VMs.
+pub fn start_with(config: &VmConfig, extras: StartExtras) -> Result<VmStatus> {
     let helper = vz_helper_path()
         .ok_or_else(|| Error::Other("microVM support is not built (no VZ helper)".into()))?;
     if !is_raw_arm64_image(&config.kernel_image) {
@@ -302,6 +317,9 @@ pub fn start(config: &VmConfig) -> Result<VmStatus> {
         cmd.arg(rootfs);
     }
     cmd.args(&config.extra_args);
+    if let Some(state) = &extras.restore_state {
+        cmd.arg("--restore").arg(state);
+    }
     // stdout = guest console → log file (we tail it for IP); stdin null.
     let log_err = log.try_clone()?;
     let mut child = cmd
@@ -316,7 +334,7 @@ pub fn start(config: &VmConfig) -> Result<VmStatus> {
         id: config.id.clone(),
         pid,
         booted: Arc::new(AtomicBool::new(false)),
-        guest_ip: Arc::new(Mutex::new(None)),
+        guest_ip: Arc::new(Mutex::new(extras.known_ip)),
         stop: Arc::new(AtomicBool::new(false)),
         log_path: log_path.clone(),
     });
@@ -362,9 +380,14 @@ fn watch_console(handle: &VmHandle) {
                 if let Some(ip) = parse_marker_ip(&line) {
                     *handle.guest_ip.lock().unwrap() = Some(ip);
                 }
-                // Ready when the base guest prints READY or the Android guest
-                // finishes its startup (START_DONE, after boot_completed).
-                if line.contains("=== READY ===") || line.contains("=== START_DONE ===") {
+                // Ready when the base guest prints READY, the Android guest
+                // finishes its startup (START_DONE, after boot_completed), or a
+                // snapshot restore resumes (the helper prints the marker; the
+                // guest console never re-prints its boot lines).
+                if line.contains("=== READY ===")
+                    || line.contains("=== START_DONE ===")
+                    || line.contains("restored+resumed")
+                {
                     handle.booted.store(true, Ordering::Relaxed);
                     log::info!(
                         target: "microvm",

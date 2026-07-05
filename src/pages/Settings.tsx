@@ -192,6 +192,24 @@ export default function Settings() {
           </label>
           <label className="flex items-center justify-between">
             <span>
+              Fast snapshots (Lightweight)
+              <span className="block text-xs text-gray-400">
+                Suspend Lightweight devices to a snapshot on stop and resume
+                them in under a second on the next start (instead of a ~40 s
+                boot). Uses extra disk for the saved state.
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              className="size-4 accent-emerald-600"
+              checked={settings.fast_snapshot !== "false"}
+              onChange={(e) =>
+                set("fast_snapshot", e.target.checked ? "true" : "false")
+              }
+            />
+          </label>
+          <label className="flex items-center justify-between">
+            <span>
               Notification mirroring
               <span className="block text-xs text-gray-400">
                 Forward Android notifications to the macOS Notification Center

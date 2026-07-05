@@ -132,6 +132,8 @@ fn main() {
         kernel: cfg.kernel_image.clone(),
         initrd: cfg.initrd.clone(),
         state_dir: state_dir.clone(),
+        signature: String::new(),
+        created_at: String::new(),
     };
     let stats = fast_boot::save_snapshot(&ctl_sock, &disk, &snap, &meta).expect("save snapshot");
     println!(

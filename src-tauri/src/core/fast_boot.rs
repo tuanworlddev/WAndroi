@@ -45,6 +45,13 @@ pub struct SnapshotMeta {
     pub initrd: PathBuf,
     /// Directory holding machine-id.bin + mac.txt (must be reused on restore).
     pub state_dir: PathBuf,
+    /// Staleness signature of the boot stack this snapshot was taken on
+    /// (see snapshot_manager::stack_signature). Empty = research snapshots.
+    #[serde(default)]
+    pub signature: String,
+    /// RFC3339 creation time (for the UI).
+    #[serde(default)]
+    pub created_at: String,
 }
 
 /// A snapshot directory: `vm.vzstate` + `disk.img` + `meta.json`.
@@ -319,6 +326,8 @@ mod tests {
             kernel: "/k".into(),
             initrd: "/i".into(),
             state_dir: "/s".into(),
+            signature: String::new(),
+            created_at: String::new(),
         };
         let j = serde_json::to_string(&m).unwrap();
         let back: SnapshotMeta = serde_json::from_str(&j).unwrap();

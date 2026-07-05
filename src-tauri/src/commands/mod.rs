@@ -8,5 +8,6 @@ pub mod logs;
 pub mod microvm;
 pub mod proxy;
 pub mod sdk;
+pub mod snapshot;
 pub mod stream;
 pub mod sync;
