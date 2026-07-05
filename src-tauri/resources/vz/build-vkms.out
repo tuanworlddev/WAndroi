@@ -1,4 +1,0 @@
-· building kernel 6.12.94
-· running builder VM (compiles the kernel; ~30-50 min; log: /Users/rupphi/Projects/visual-android/src-tauri/resources/vz/kbuild.log)
-extracted /Users/rupphi/Projects/visual-android/src-tauri/resources/vz/guest-kernel-android (40342016 bytes), magic=ARMd
-done: guest-kernel-android

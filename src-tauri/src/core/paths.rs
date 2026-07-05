@@ -3,11 +3,11 @@ use std::sync::OnceLock;
 
 /// All WAndroid state lives under one directory:
 /// `~/Library/Application Support/WAndroid/`
-///   sdk/            internal Android SDK (emulator, platform-tools, system-images)
-///   avd/            AVDs (isolated from ~/.android via ANDROID_AVD_HOME)
-///   logs/           JSON app log + per-AVD emulator logs
-///   wandroid.db     SQLite
-///   config.toml     app config
+///   sdk/platform-tools/   bundled adb (the host talks to Android over adb)
+///   microvm/              per-instance VZ VM dirs + the shared base rootfs
+///   logs/                 JSON app log + per-VM guest console logs
+///   wandroid.db           SQLite
+///   config.toml           app config
 ///
 /// `WANDROID_DATA_DIR` overrides the root (used by tests).
 pub fn data_dir() -> PathBuf {
@@ -29,10 +29,6 @@ pub fn sdk_dir() -> PathBuf {
     data_dir().join("sdk")
 }
 
-pub fn avd_home() -> PathBuf {
-    data_dir().join("avd")
-}
-
 pub fn logs_dir() -> PathBuf {
     data_dir().join("logs")
 }
@@ -45,23 +41,15 @@ pub fn config_path() -> PathBuf {
     data_dir().join("config.toml")
 }
 
-// ---- internal SDK component paths ----
-
-pub fn emulator_bin() -> PathBuf {
-    sdk_dir().join("emulator/emulator")
-}
+// ---- bundled adb (platform-tools) ----
 
 pub fn adb_bin() -> PathBuf {
     sdk_dir().join("platform-tools/adb")
 }
 
-pub fn system_images_dir() -> PathBuf {
-    sdk_dir().join("system-images")
-}
-
-/// The SDK shipped inside the .app bundle (if any):
-/// `WAndroid.app/Contents/Resources/resources/sdk`.
-/// Dev builds fall back to `src-tauri/resources/sdk`.
+/// The platform-tools shipped inside the .app bundle (if any):
+/// `WAndroid.app/Contents/Resources/resources/sdk` (containing only
+/// `platform-tools/`). Dev builds fall back to `src-tauri/resources/sdk`.
 /// `WANDROID_BUNDLE_SDK` overrides (tests / power users).
 pub fn bundled_sdk_dir() -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("WANDROID_BUNDLE_SDK") {
@@ -87,25 +75,6 @@ pub fn bundled_sdk_dir() -> Option<PathBuf> {
     // Dev build: src-tauri/resources/sdk
     let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/sdk");
     dev.is_dir().then_some(dev)
-}
-
-/// Bundled scrcpy server (committed to the repo, shipped in Resources).
-pub fn scrcpy_server_path() -> Option<PathBuf> {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(macos_dir) = exe.parent() {
-            for rel in [
-                "../Resources/resources/scrcpy/scrcpy-server",
-                "../Resources/scrcpy/scrcpy-server",
-            ] {
-                let p = macos_dir.join(rel);
-                if p.is_file() {
-                    return std::fs::canonicalize(&p).ok();
-                }
-            }
-        }
-    }
-    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/scrcpy/scrcpy-server");
-    dev.is_file().then_some(dev)
 }
 
 /// One-time migration from the pre-0.2 layout (`~/.wandroid/`).
@@ -146,9 +115,8 @@ mod tests {
     }
 
     #[test]
-    fn component_paths_are_inside_sdk_dir() {
-        assert!(emulator_bin().starts_with(sdk_dir()));
+    fn adb_is_inside_sdk_dir() {
         assert!(adb_bin().starts_with(sdk_dir()));
-        assert!(system_images_dir().starts_with(sdk_dir()));
+        assert!(adb_bin().ends_with("platform-tools/adb"));
     }
 }

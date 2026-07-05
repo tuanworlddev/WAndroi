@@ -9,6 +9,7 @@ import {
   setSyncActive,
   getSyncGroups,
   removeSyncGroup,
+  openDisplayWindow,
   errorMessage,
   notify,
 } from "../api";
@@ -17,30 +18,40 @@ import type { SyncGroup } from "../types";
 /**
  * Embedded device displays (V1.1).
  *
- * Grid mode: every running instance streams in its own independent tile. A
- * selection toolbar lets you stop or sync several devices right from here.
- * Expanding a tile (⤢) switches to solo mode; ← Grid returns.
+ * Grid mode: every running instance streams in its own independent tile. The
+ * column picker (Auto/1–5) resizes every tile; a selection toolbar lets you
+ * stop or sync several devices; ⧉ pops a device out into its own floating
+ * window (both windows stay live and controllable); ★ marks the main device.
  */
+type Cols = 0 | 1 | 2 | 3 | 4 | 5; // 0 = auto
+
+/** Tile height per column count — more columns per row, smaller tiles. */
+const ROW_HEIGHT: Record<number, number> = {
+  1: 680,
+  2: 480,
+  3: 400,
+  4: 330,
+  5: 280,
+};
+
 export default function Display() {
-  const { instances, selectedInstanceId, selectInstance } = useApp();
+  const { instances, mainInstanceId, setMainInstance } = useApp();
   const running = instances.filter((i) => i.status === "running");
 
-  const [solo, setSolo] = useState<string | null>(() =>
-    running.some((i) => i.id === selectedInstanceId)
-      ? selectedInstanceId
-      : null,
-  );
+  const [cols, setCols] = useState<Cols>(() => {
+    const saved = Number(localStorage.getItem("ui.displayCols"));
+    return Number.isInteger(saved) && saved >= 0 && saved <= 5
+      ? (saved as Cols)
+      : 0;
+  });
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [groups, setGroups] = useState<SyncGroup[]>([]);
 
-  useEffect(() => {
-    if (selectedInstanceId) selectInstance(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  useEffect(() => {
-    if (solo && !running.some((i) => i.id === solo)) setSolo(null);
-  }, [running, solo]);
+  const pickCols = (c: Cols) => {
+    setCols(c);
+    localStorage.setItem("ui.displayCols", String(c));
+  };
 
   // Keep the selection to running devices only; poll sync groups for state.
   useEffect(() => {
@@ -60,7 +71,6 @@ export default function Display() {
     return () => clearInterval(t);
   }, []);
 
-  const soloInstance = running.find((i) => i.id === solo);
   const selectedRunning = running.filter((i) => selected.has(i.id));
   const allSelected =
     running.length > 0 && running.every((i) => selected.has(i.id));
@@ -100,6 +110,13 @@ export default function Display() {
     setBusy(true);
     try {
       const [master, ...slaves] = selectedRunning;
+      // Re-syncing must not stack groups: a stale duplicate group would make
+      // every slave replay the master's input once per group.
+      const ids = new Set(selectedRunning.map((i) => i.id));
+      const stale = (await getSyncGroups()).filter(
+        (g) => ids.has(g.master_id) || g.slave_ids.some((s) => ids.has(s)),
+      );
+      for (const g of stale) await removeSyncGroup(g.id);
       const g = await createSyncGroup(
         master.id,
         slaves.map((s) => s.id),
@@ -134,40 +151,54 @@ export default function Display() {
     }
   };
 
-  const gridCols =
-    running.length <= 1
-      ? "grid-cols-1"
-      : running.length <= 4
-        ? "grid-cols-2"
-        : "grid-cols-3";
+  const popOut = (id: string, name: string) =>
+    openDisplayWindow(id, name).catch((e) => notify("error", errorMessage(e)));
+
+  const autoCols = running.length <= 1 ? 1 : running.length <= 4 ? 2 : 3;
+  const effectiveCols = cols === 0 ? autoCols : cols;
+  const rowHeight = ROW_HEIGHT[effectiveCols];
 
   return (
     <div className="mx-auto flex h-full max-w-7xl flex-col space-y-3">
       <div className="flex shrink-0 items-center justify-between">
         <div className="flex items-center gap-3">
-          {soloInstance && (
-            <Button onClick={() => setSolo(null)} title="Back to the grid">
-              ←
-            </Button>
-          )}
-          <h1 className="text-lg font-semibold">
-            {soloInstance ? soloInstance.name : "Display"}
-          </h1>
-          {!soloInstance && running.length > 0 && (
-            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-gray-500">
-              <input
-                type="checkbox"
-                className="size-3.5 accent-emerald-600"
-                checked={allSelected}
-                onChange={toggleAll}
-              />
-              Select all ({running.length})
-            </label>
+          <h1 className="text-lg font-semibold">Display</h1>
+          {running.length > 0 && (
+            <>
+              {/* Column picker: devices per row; tiles shrink to fit. */}
+              <div className="flex items-center overflow-hidden rounded-lg border border-gray-200 text-xs dark:border-gray-700">
+                {([0, 1, 2, 3, 4, 5] as Cols[]).map((c) => (
+                  <button
+                    key={c}
+                    onClick={() => pickCols(c)}
+                    title={
+                      c === 0 ? "Automatic columns" : `${c} device(s) per row`
+                    }
+                    className={`px-2 py-1 ${
+                      cols === c
+                        ? "bg-emerald-600 font-medium text-white"
+                        : "text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800"
+                    }`}
+                  >
+                    {c === 0 ? "Auto" : c}
+                  </button>
+                ))}
+              </div>
+              <label className="flex cursor-pointer items-center gap-1.5 text-xs text-gray-500">
+                <input
+                  type="checkbox"
+                  className="size-3.5 accent-emerald-600"
+                  checked={allSelected}
+                  onChange={toggleAll}
+                />
+                Select all ({running.length})
+              </label>
+            </>
           )}
         </div>
 
-        {/* Selection toolbar (grid mode) */}
-        {!soloInstance && selectedRunning.length > 0 ? (
+        {/* Selection toolbar */}
+        {selectedRunning.length > 0 ? (
           <div className="flex items-center gap-2">
             <span className="text-xs text-gray-400">
               {selectedRunning.length} selected
@@ -217,15 +248,21 @@ export default function Display() {
             hint="Start one or more devices on the Instances page — every running device appears here as its own live tile."
           />
         </Card>
-      ) : soloInstance ? (
-        <div className="min-h-0 flex-1">
-          <EmbeddedDisplay key={soloInstance.id} instanceId={soloInstance.id} />
-        </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className={`grid auto-rows-[480px] gap-3 pb-2 ${gridCols}`}>
+          <div
+            className="grid gap-3 pb-2"
+            style={{
+              gridTemplateColumns: `repeat(${effectiveCols}, minmax(0, 1fr))`,
+              gridAutoRows: `${rowHeight}px`,
+            }}
+          >
             {running.map((inst) => (
-              <div key={inst.id} className="relative h-[480px]">
+              <div
+                key={inst.id}
+                className="relative"
+                style={{ height: rowHeight }}
+              >
                 <label
                   className={`absolute top-2 left-2 z-20 flex cursor-pointer items-center rounded p-1 ${
                     selected.has(inst.id)
@@ -249,7 +286,11 @@ export default function Display() {
                   instanceId={inst.id}
                   title={inst.name}
                   compact
-                  onExpand={() => setSolo(inst.id)}
+                  onPopOut={() => popOut(inst.id, inst.name)}
+                  isMain={mainInstanceId === inst.id}
+                  onSetMain={() =>
+                    setMainInstance(mainInstanceId === inst.id ? null : inst.id)
+                  }
                 />
               </div>
             ))}

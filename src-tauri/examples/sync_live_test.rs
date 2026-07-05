@@ -59,7 +59,16 @@ fn main() {
     let (master, slave) = (serials[0].clone(), serials[1].clone());
 
     // Put the SLAVE into Settings so HOME has a visible effect.
-    adb(&slave, &["shell", "am", "start", "-n", "com.android.settings/.Settings"]);
+    adb(
+        &slave,
+        &[
+            "shell",
+            "am",
+            "start",
+            "-n",
+            "com.android.settings/.Settings",
+        ],
+    );
     std::thread::sleep(Duration::from_secs(3));
     let before = top_activity(&slave);
     println!("slave top before HOME: {}", short(&before));
@@ -71,7 +80,14 @@ fn main() {
 
     // Route HOME (keycode 3) from the master; sync mirrors it to the slave.
     println!("routing HOME keyevent from master via sync…");
-    sync_manager::route_input(&master, &InputEvent::KeyEvent { keycode: 3, down: true }, resolve);
+    sync_manager::route_input(
+        &master,
+        &InputEvent::KeyEvent {
+            keycode: 3,
+            down: true,
+        },
+        resolve,
+    );
     std::thread::sleep(Duration::from_secs(3));
     let after = top_activity(&slave);
     println!("slave top after  HOME: {}", short(&after));

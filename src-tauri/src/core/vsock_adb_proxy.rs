@@ -41,9 +41,7 @@ pub fn start_forward(ctl_sock: &Path, tcp_port: u16, vsock_port: u32) -> Result<
     loop {
         match TcpStream::connect_timeout(&ep.parse().unwrap(), Duration::from_millis(300)) {
             Ok(_) => return Ok(ep),
-            Err(_) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(50))
-            }
+            Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
             Err(e) => return Err(Error::Other(format!("vsock forward not up on {ep}: {e}"))),
         }
     }

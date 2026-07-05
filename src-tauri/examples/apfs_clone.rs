@@ -85,10 +85,7 @@ fn main() {
     let t = Instant::now();
     std::fs::copy(&base, &dst_copy).expect("full copy");
     let t_copy = t.elapsed();
-    println!(
-        "[2] std::fs::copy: {:.2} s",
-        t_copy.as_secs_f64()
-    );
+    println!("[2] std::fs::copy: {:.2} s", t_copy.as_secs_f64());
     // std::fs::copy on macOS uses fcopyfile which may itself clone on APFS —
     // measure an honest byte copy through a pipe as the true worst case:
     let dst_copy2 = lab.join("copy-bytes.img");
@@ -130,7 +127,10 @@ fn main() {
         "[4] COW independence: source at same offset = {:02x?} (must NOT be 'WANDROID')",
         &src_head
     );
-    assert_ne!(&src_head, b"WANDROID", "COW broken: write leaked to source!");
+    assert_ne!(
+        &src_head, b"WANDROID",
+        "COW broken: write leaked to source!"
+    );
 
     // ---- summary -----------------------------------------------------------------
     println!("\n================ RESULT ================");

@@ -29,6 +29,15 @@ interface AppState {
   selectedInstanceId: string | null;
   selectInstance: (id: string | null) => void;
 
+  /** Sidebar collapsed to an icon-only rail (persisted). */
+  sidebarCollapsed: boolean;
+  toggleSidebar: () => void;
+
+  /** The "main" device the user primarily controls (persisted); pages that
+   *  target one instance default to it and the Display grid highlights it. */
+  mainInstanceId: string | null;
+  setMainInstance: (id: string | null) => void;
+
   logs: LogEntry[];
   pushLog: (entry: LogEntry) => void;
   clearLogs: () => void;
@@ -77,8 +86,24 @@ export const useApp = create<AppState>((set) => ({
   instances: [],
   setInstances: (instances) => set({ instances }),
 
-  selectedInstanceId: null,
+  selectedInstanceId: localStorage.getItem("ui.mainInstanceId"),
   selectInstance: (selectedInstanceId) => set({ selectedInstanceId }),
+
+  sidebarCollapsed: localStorage.getItem("ui.sidebarCollapsed") === "true",
+  toggleSidebar: () =>
+    set((s) => {
+      localStorage.setItem("ui.sidebarCollapsed", String(!s.sidebarCollapsed));
+      return { sidebarCollapsed: !s.sidebarCollapsed };
+    }),
+
+  mainInstanceId: localStorage.getItem("ui.mainInstanceId"),
+  setMainInstance: (mainInstanceId) => {
+    if (mainInstanceId)
+      localStorage.setItem("ui.mainInstanceId", mainInstanceId);
+    else localStorage.removeItem("ui.mainInstanceId");
+    // The main device is also the app-wide selection (Apps/Files/GamePad…).
+    set({ mainInstanceId, selectedInstanceId: mainInstanceId });
+  },
 
   logs: [],
   pushLog: (entry) =>

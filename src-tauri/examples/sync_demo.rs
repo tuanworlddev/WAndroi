@@ -36,7 +36,11 @@ fn main() {
     // A down + up at the same point synthesizes an `input tap`.
     sync_manager::route_input(
         &master,
-        &InputEvent::TouchDown { x: 540.0, y: 1000.0, pressure: 1.0 },
+        &InputEvent::TouchDown {
+            x: 540.0,
+            y: 1000.0,
+            pressure: 1.0,
+        },
         resolve,
     );
     sync_manager::route_input(&master, &InputEvent::TouchUp { pointer_id: 0 }, resolve);

@@ -1,21 +1,17 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager};
 
 use super::sdk::AppState;
-use crate::core::clipboard_sync;
 use crate::core::error::{Error, Result};
-use crate::core::scrcpy_control::{ControlMessage, ACTION_DOWN, ACTION_UP, POINTER_ID_FINGER};
-use crate::core::scrcpy_video::{self, StreamEvent, StreamOptions, StreamStats};
 use crate::core::sync_manager::{self, InputEvent};
-use crate::core::vnc_video::{self, VncEvent};
+use crate::core::vnc_video::{self, VncEvent, VncStats};
 
 /// Channel packet framing (little-endian for JS DataView):
-/// [0] type: 0=session, 1=config, 2=frame (H.264), 3=closed, 4=jpeg frame
-/// (microVM/VNC) · [1] flags: bit0=keyframe · [2..4] reserved · [4..12] pts µs
-/// (session: width u32 + height u32 payload).
+/// [0] type: 0=session, 3=closed, 4=jpeg frame (microVM/VNC) · [1] flags ·
+/// [2..4] reserved · [4..12] pts µs (session: width u32 + height u32 payload).
 fn packet(kind: u8, flags: u8, pts: u64, payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(12 + payload.len());
     out.push(kind);
@@ -50,32 +46,84 @@ fn touch_lock(instance_id: &str) -> Arc<Mutex<TouchState>> {
         .clone()
 }
 
-/// Global clipboard-sync switch, mirrored from settings.
-fn clipboard_enabled() -> &'static Arc<AtomicBool> {
-    static FLAG: OnceLock<Arc<AtomicBool>> = OnceLock::new();
-    FLAG.get_or_init(|| Arc::new(AtomicBool::new(true)))
+/// Fan-out hub: several webview windows (a grid tile plus a floating pop-out)
+/// can watch the same instance at once. The VNC→JPEG capture runs once per
+/// instance; every packet is broadcast to all subscriber channels. Late
+/// joiners replay the cached session + latest JPEG frame so they draw
+/// immediately (frames only flow on change).
+#[derive(Default)]
+struct Hub {
+    subs: Mutex<HashMap<u64, Channel<InvokeResponseBody>>>,
+    /// Generation of the current underlying capture. Callbacks from an older
+    /// (intentionally replaced) capture are dropped instead of broadcast, so
+    /// a restart never surfaces its Closed packet to live subscribers.
+    generation: AtomicU64,
+    session: Mutex<Option<Vec<u8>>>,
+    last_jpeg: Mutex<Option<Vec<u8>>>,
 }
 
-pub fn set_clipboard_sync_enabled(enabled: bool) {
-    clipboard_enabled().store(enabled, Ordering::Relaxed);
+impl Hub {
+    /// Broadcast to all subscribers, pruning any whose channel is dead (its
+    /// webview was destroyed without a React unmount — e.g. a floating
+    /// pop-out window closed by the user). Returns the live subscriber count
+    /// so the capture callback can tear itself down when nobody is watching.
+    fn broadcast(&self, bytes: Vec<u8>) -> usize {
+        let mut subs = self.subs.lock().unwrap();
+        subs.retain(|_, ch| ch.send(InvokeResponseBody::Raw(bytes.clone())).is_ok());
+        subs.len()
+    }
 }
 
-/// Returns the session id (scid); pass it to `stop_screen_stream` so a stale
-/// stop cannot kill a newer session for the same instance.
+fn hub_of(instance_id: &str) -> Arc<Hub> {
+    static HUBS: OnceLock<Mutex<HashMap<String, Arc<Hub>>>> = OnceLock::new();
+    HUBS.get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap()
+        .entry(instance_id.to_string())
+        .or_default()
+        .clone()
+}
+
+static NEXT_SUB_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Returns a subscription id; pass it to `stop_screen_stream` so a stale
+/// unmount can never detach a newer subscriber, and the capture itself is
+/// only torn down when the last subscriber leaves.
 #[tauri::command]
 pub async fn start_screen_stream(
     app: AppHandle,
     instance_id: String,
     channel: Channel<InvokeResponseBody>,
-    low_power: Option<bool>,
+    // Accepted for frontend compatibility; the VNC path has no low-power mode.
+    #[allow(unused_variables)] low_power: Option<bool>,
 ) -> Result<String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
+        let hub = hub_of(&instance_id);
+        let sub_id = NEXT_SUB_ID.fetch_add(1, Ordering::Relaxed);
+        let scid = format!("sub-{sub_id}");
 
         // microVM (Waydroid) devices have no working H.264 encoder, so scrcpy
         // can't capture them. They stream via the in-guest wayvnc (RFB) instead,
         // re-encoded to JPEG frames (packet kind 4) for the frontend canvas.
         if state.engine_of(&instance_id)? == "microvm" {
+            // Capture already live → replay the cached session + latest frame
+            // (VNC frames only flow on change, so without the replay a joiner
+            // would stare at a black canvas until the screen next changes).
+            let live = vnc_video::get_stream(&instance_id)
+                .map(|v| v.stats().running)
+                .unwrap_or(false);
+            if live {
+                if let Some(s) = hub.session.lock().unwrap().clone() {
+                    let _ = channel.send(InvokeResponseBody::Raw(s));
+                }
+                if let Some(j) = hub.last_jpeg.lock().unwrap().clone() {
+                    let _ = channel.send(InvokeResponseBody::Raw(j));
+                }
+                hub.subs.lock().unwrap().insert(sub_id, channel);
+                return Ok(scid);
+            }
+
             let vm_ip = state.microvm_ip_of(&instance_id)?;
             // Prefer a vsock-forwarded localhost endpoint: connecting to the
             // guest IP needs the macOS Local-Network permission, which an
@@ -96,83 +144,54 @@ pub async fn start_screen_stream(
                 }
             }
             candidates.push(format!("{vm_ip}:5900"));
-            let handle = vnc_video::start_stream(&instance_id, &candidates, move |event| {
+
+            hub.subs.lock().unwrap().insert(sub_id, channel);
+            let gen = hub.generation.fetch_add(1, Ordering::SeqCst) + 1;
+            let hub_cb = hub.clone();
+            let id_cb = instance_id.clone();
+            let res = vnc_video::start_stream(&instance_id, &candidates, move |event| {
+                if hub_cb.generation.load(Ordering::SeqCst) != gen {
+                    return;
+                }
+                let mut closed = false;
                 let message = match event {
                     VncEvent::Session { width, height } => {
                         let mut payload = Vec::with_capacity(8);
                         payload.extend_from_slice(&width.to_le_bytes());
                         payload.extend_from_slice(&height.to_le_bytes());
-                        Some(packet(0, 0, 0, &payload))
+                        let bytes = packet(0, 0, 0, &payload);
+                        *hub_cb.session.lock().unwrap() = Some(bytes.clone());
+                        Some(bytes)
                     }
-                    VncEvent::Frame { jpeg } => Some(packet(4, 0, 0, &jpeg)),
+                    VncEvent::Frame { jpeg } => {
+                        let bytes = packet(4, 0, 0, &jpeg);
+                        *hub_cb.last_jpeg.lock().unwrap() = Some(bytes.clone());
+                        Some(bytes)
+                    }
                     VncEvent::Closed { reason } => {
                         log::info!(target: "vnc", "stream closed: {reason}");
+                        closed = true;
                         Some(packet(3, 0, 0, reason.as_bytes()))
                     }
                 };
                 if let Some(bytes) = message {
-                    let _ = channel.send(InvokeResponseBody::Raw(bytes));
+                    // Every watcher gone (windows closed) → stop capturing.
+                    if hub_cb.broadcast(bytes) == 0 && !closed {
+                        vnc_video::stop_stream(&id_cb);
+                    }
                 }
-            })?;
-            return Ok(format!("vnc:{}", handle.instance_id));
+            });
+            if let Err(e) = res {
+                hub.subs.lock().unwrap().remove(&sub_id);
+                return Err(e);
+            }
+            return Ok(scid);
         }
 
-        let serial = state.serial_of(&instance_id)?;
-
-        // Mirror the settings toggle into the sync flag + start the monitor.
-        let enabled = state
-            .db
-            .get_settings()?
-            .get("clipboard_sync")
-            .map(|v| v != "false")
-            .unwrap_or(true);
-        set_clipboard_sync_enabled(enabled);
-        clipboard_sync::ensure_monitor(clipboard_enabled().clone());
-
-        // Grid tiles are small and many; a lighter encode (720p/30 fps/4 Mbps)
-        // cuts the per-emulator H.264 encode load, which is a major cause of
-        // guest ANRs ("Launcher isn't responding") when several instances
-        // stream at once. Solo view uses full quality.
-        let options = if low_power.unwrap_or(false) {
-            StreamOptions {
-                max_size: 720,
-                bit_rate: 4_000_000,
-                max_fps: 30,
-            }
-        } else {
-            StreamOptions::default()
-        };
-
-        let handle = scrcpy_video::start_stream(&instance_id, &serial, &options, move |event| {
-            let message = match event {
-                StreamEvent::Session { width, height } => {
-                    let mut payload = Vec::with_capacity(8);
-                    payload.extend_from_slice(&width.to_le_bytes());
-                    payload.extend_from_slice(&height.to_le_bytes());
-                    Some(packet(0, 0, 0, &payload))
-                }
-                StreamEvent::Config { data } => Some(packet(1, 0, 0, &data)),
-                StreamEvent::Frame {
-                    pts_us,
-                    keyframe,
-                    data,
-                } => Some(packet(2, u8::from(keyframe), pts_us, &data)),
-                StreamEvent::DeviceClipboard { text } => {
-                    if clipboard_enabled().load(Ordering::Relaxed) {
-                        clipboard_sync::on_device_clipboard(&text);
-                    }
-                    None
-                }
-                StreamEvent::Closed { reason } => {
-                    log::info!(target: "scrcpy", "stream closed: {reason}");
-                    Some(packet(3, 0, 0, reason.as_bytes()))
-                }
-            };
-            if let Some(bytes) = message {
-                let _ = channel.send(InvokeResponseBody::Raw(bytes));
-            }
-        })?;
-        Ok(handle.scid().to_string())
+        // WAndroid is microVM-only; there is no other capture path.
+        Err(Error::Other(
+            "only Lightweight (microVM) devices can be streamed".into(),
+        ))
     })
     .await
     .map_err(|e| Error::Other(e.to_string()))?
@@ -180,36 +199,34 @@ pub async fn start_screen_stream(
 
 #[tauri::command]
 pub fn stop_screen_stream(instance_id: String, scid: Option<String>) {
-    // microVM streams are VNC-backed; a scid of "vnc:<id>" (or any active VNC
-    // stream for this instance) routes to the VNC registry.
-    if vnc_video::get_stream(&instance_id).is_some() {
-        vnc_video::stop_stream(&instance_id);
-        return;
+    let hub = hub_of(&instance_id);
+    let empty = {
+        let mut subs = hub.subs.lock().unwrap();
+        match scid
+            .as_deref()
+            .and_then(|s| s.strip_prefix("sub-"))
+            .and_then(|n| n.parse::<u64>().ok())
+        {
+            Some(id) => {
+                subs.remove(&id);
+            }
+            // No (or legacy) subscription id → detach everyone.
+            None => subs.clear(),
+        }
+        subs.is_empty()
+    };
+    if !empty {
+        return; // other windows still watching — keep the capture running
     }
-    match scid {
-        Some(scid) => scrcpy_video::stop_stream_if(&instance_id, &scid),
-        None => scrcpy_video::stop_stream(&instance_id),
-    }
+    vnc_video::stop_stream(&instance_id);
 }
 
 #[tauri::command]
-pub fn get_stream_status(instance_id: String) -> Option<StreamStats> {
-    if let Some(v) = vnc_video::get_stream(&instance_id) {
-        let s = v.stats();
-        return Some(StreamStats {
-            running: s.running,
-            width: s.width,
-            height: s.height,
-            frames: s.frames,
-            bytes: s.bytes,
-            fps: s.fps,
-            keyframes: 0,
-        });
-    }
-    scrcpy_video::get_stream(&instance_id).map(|s| s.stats())
+pub fn get_stream_status(instance_id: String) -> Option<VncStats> {
+    vnc_video::get_stream(&instance_id).map(|v| v.stats())
 }
 
-// ---- Input: scrcpy control when streaming, adb fallback otherwise ----
+// ---- Input: RFB (VNC) when streaming, adb otherwise ----
 
 /// Mirror a master's input onto its sync-group slaves (no-op unless the
 /// instance is an active master). Slave instance ids → adb serials via the DB.
@@ -235,9 +252,14 @@ pub async fn send_touch_event(
     action: String, // "down" | "up" | "move" | "tap"
 ) -> Result<()> {
     tauri::async_runtime::spawn_blocking(move || {
-        // Mirror onto sync-group slaves (before the local send).
-        match action.as_str() {
-            "down" => route_sync(
+        // Mirror TAPS onto sync-group slaves (the GamePad key-mapping path — a
+        // tap is one self-contained call, so no ordering hazard). Display
+        // gestures are NOT mirrored per-event here: down/move/up land on this
+        // thread pool in no guaranteed order, and an UP overtaking its DOWN
+        // silently dropped the whole gesture (examples/sync_race_test.rs). The
+        // display mirrors each finished gesture via send_sync_gesture instead.
+        if action == "tap" {
+            route_sync(
                 &app,
                 &instance_id,
                 &InputEvent::TouchDown {
@@ -245,30 +267,8 @@ pub async fn send_touch_event(
                     y: y as f64,
                     pressure: 1.0,
                 },
-            ),
-            "move" => route_sync(
-                &app,
-                &instance_id,
-                &InputEvent::TouchMove {
-                    x: x as f64,
-                    y: y as f64,
-                    pressure: 1.0,
-                },
-            ),
-            "up" => route_sync(&app, &instance_id, &InputEvent::TouchUp { pointer_id: 0 }),
-            _ => {
-                // "tap": a down + up at the same spot.
-                route_sync(
-                    &app,
-                    &instance_id,
-                    &InputEvent::TouchDown {
-                        x: x as f64,
-                        y: y as f64,
-                        pressure: 1.0,
-                    },
-                );
-                route_sync(&app, &instance_id, &InputEvent::TouchUp { pointer_id: 0 });
-            }
+            );
+            route_sync(&app, &instance_id, &InputEvent::TouchUp { pointer_id: 0 });
         }
         // microVM: the guest wayvnc pointer is a MOUSE, and Waydroid does NOT
         // scroll on a mouse drag — it selects text or pulls the notification
@@ -320,32 +320,37 @@ pub async fn send_touch_event(
                 }
             };
         }
-        if let Some(stream) = scrcpy_video::get_stream(&instance_id) {
-            let (w, h) = stream.video_size();
-            if w > 0 {
-                let touch = |act: u8, pressure: f32| {
-                    stream.send_control(&ControlMessage::InjectTouch {
-                        action: act,
-                        pointer_id: POINTER_ID_FINGER,
-                        x,
-                        y,
-                        screen_width: w,
-                        screen_height: h,
-                        pressure,
-                    })
-                };
-                return match action.as_str() {
-                    "down" => touch(ACTION_DOWN, 1.0),
-                    "up" => touch(ACTION_UP, 0.0),
-                    "move" => touch(2, 1.0),
-                    _ => touch(ACTION_DOWN, 1.0).and_then(|_| touch(ACTION_UP, 0.0)),
-                };
-            }
-        }
         // Fallback: adb input (no stream running).
         let state = app.state::<AppState>();
         let serial = state.serial_of(&instance_id)?;
         state.adb()?.input_tap(&serial, x, y)
+    })
+    .await
+    .map_err(|e| Error::Other(e.to_string()))?
+}
+
+/// Mirror one COMPLETED display gesture (press point → release point +
+/// duration) onto the master's sync slaves in a single call. The embedded
+/// display calls this on pointer release; it replaces the per-event
+/// down/move/up mirroring, whose thread-pool arrival order was not guaranteed
+/// and intermittently dropped whole gestures.
+#[tauri::command]
+pub async fn send_sync_gesture(
+    app: AppHandle,
+    instance_id: String,
+    x1: i32,
+    y1: i32,
+    x2: i32,
+    y2: i32,
+    duration_ms: u32,
+) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state.ensure_sync_groups_loaded()?;
+        sync_manager::replay_gesture(&instance_id, x1, y1, x2, y2, duration_ms, |sid| {
+            state.serial_of(sid).ok()
+        });
+        Ok(())
     })
     .await
     .map_err(|e| Error::Other(e.to_string()))?
@@ -376,35 +381,6 @@ pub async fn send_swipe_event(
             return state
                 .adb()?
                 .input_swipe(&serial, x1, y1, x2, y2, duration_ms.clamp(50, 1000));
-        }
-        if let Some(stream) = scrcpy_video::get_stream(&instance_id) {
-            let (w, h) = stream.video_size();
-            if w > 0 {
-                // Emulate a swipe as down + interpolated moves + up.
-                let steps = (duration_ms / 15).clamp(3, 40);
-                let send = |action: u8, x: i32, y: i32, p: f32| {
-                    stream.send_control(&ControlMessage::InjectTouch {
-                        action,
-                        pointer_id: POINTER_ID_FINGER,
-                        x,
-                        y,
-                        screen_width: w,
-                        screen_height: h,
-                        pressure: p,
-                    })
-                };
-                send(ACTION_DOWN, x1, y1, 1.0)?;
-                for i in 1..=steps {
-                    let t = i as f32 / steps as f32;
-                    let x = x1 + ((x2 - x1) as f32 * t) as i32;
-                    let y = y1 + ((y2 - y1) as f32 * t) as i32;
-                    send(2, x, y, 1.0)?;
-                    std::thread::sleep(std::time::Duration::from_millis(
-                        (duration_ms / steps).max(1) as u64,
-                    ));
-                }
-                return send(ACTION_UP, x2, y2, 0.0);
-            }
         }
         let state = app.state::<AppState>();
         let serial = state.serial_of(&instance_id)?;
@@ -439,14 +415,6 @@ pub async fn send_key_event(
                 None => Ok(()),
             };
         }
-        if let Some(stream) = scrcpy_video::get_stream(&instance_id) {
-            return stream.send_control(&ControlMessage::InjectKeycode {
-                action: if down { 0 } else { 1 },
-                keycode,
-                repeat: 0,
-                metastate: 0,
-            });
-        }
         if down {
             return Ok(()); // adb has no down/up separation; act on release
         }
@@ -478,9 +446,6 @@ pub async fn send_text_input(app: AppHandle, instance_id: String, text: String) 
             }
             return Ok(());
         }
-        if let Some(stream) = scrcpy_video::get_stream(&instance_id) {
-            return stream.send_control(&ControlMessage::InjectText { text });
-        }
         let state = app.state::<AppState>();
         let serial = state.serial_of(&instance_id)?;
         state.adb()?.input_text(&serial, &text)
@@ -491,58 +456,83 @@ pub async fn send_text_input(app: AppHandle, instance_id: String, text: String) 
 
 /// Misc control actions for the embedded display toolbar.
 #[tauri::command]
-pub async fn send_device_control(instance_id: String, action: String) -> Result<()> {
+pub async fn send_device_control(
+    app: AppHandle,
+    instance_id: String,
+    action: String,
+) -> Result<()> {
     tauri::async_runtime::spawn_blocking(move || {
-        // microVM: map toolbar actions to keysyms where sensible; Waydroid's
-        // full-ui also shows the on-screen nav bar for the rest.
+        // microVM: BACK works as a VNC keysym (Waydroid maps Escape), but HOME
+        // (Super_L) and recents have no reliable keysym mapping in Waydroid —
+        // inject real Android keyevents over adb instead.
         if let Some(v) = vnc_video::get_stream(&instance_id) {
-            let ks = match action.as_str() {
-                "back" => Some(0xff1b), // Escape → Android BACK (Waydroid maps it)
-                "home" => Some(0xffeb), // Super_L → HOME (best effort)
-                "app_switch" => None,   // use on-screen recents
-                _ => None,
-            };
-            if let Some(ks) = ks {
-                v.send_key(ks, true)?;
-                v.send_key(ks, false)?;
+            if action == "back" {
+                v.send_key(0xff1b, true)?; // Escape → Android BACK
+                v.send_key(0xff1b, false)?;
+                return Ok(());
             }
-            return Ok(());
+            let state = app.state::<AppState>();
+            let serial = state.serial_of(&instance_id)?;
+            let adb = state.adb()?;
+            let cmd = match action.as_str() {
+                "home" => "input keyevent 3",
+                "app_switch" => "input keyevent 187",
+                "notifications" => "cmd statusbar expand-notifications",
+                "collapse" => "cmd statusbar collapse",
+                _ => return Ok(()),
+            };
+            return adb.shell(&serial, cmd).map(|_| ());
         }
-        let stream = scrcpy_video::get_stream(&instance_id)
-            .ok_or_else(|| Error::Other("no active stream".into()))?;
-        let msg = match action.as_str() {
-            "back" => ControlMessage::BackOrScreenOn,
-            "home" => ControlMessage::InjectKeycode {
-                action: 0,
-                keycode: 3, // KEYCODE_HOME
-                repeat: 0,
-                metastate: 0,
-            },
-            "app_switch" => ControlMessage::InjectKeycode {
-                action: 0,
-                keycode: 187,
-                repeat: 0,
-                metastate: 0,
-            },
-            "notifications" => ControlMessage::ExpandNotificationPanel,
-            "collapse" => ControlMessage::CollapsePanels,
-            "rotate" => ControlMessage::RotateDevice,
-            "screen_off" => ControlMessage::SetDisplayPower { on: false },
-            "screen_on" => ControlMessage::SetDisplayPower { on: true },
+        // No active display stream: drive the toolbar action over adb directly.
+        let state = app.state::<AppState>();
+        let serial = state.serial_of(&instance_id)?;
+        let cmd = match action.as_str() {
+            "back" => "input keyevent 4",
+            "home" => "input keyevent 3",
+            "app_switch" => "input keyevent 187",
+            "notifications" => "cmd statusbar expand-notifications",
+            "collapse" => "cmd statusbar collapse",
             other => return Err(Error::Other(format!("unknown control action {other}"))),
         };
-        stream.send_control(&msg)?;
-        // Key down needs a matching up for HOME / APP_SWITCH.
-        if matches!(action.as_str(), "home" | "app_switch") {
-            let keycode = if action == "home" { 3 } else { 187 };
-            stream.send_control(&ControlMessage::InjectKeycode {
-                action: 1,
-                keycode,
-                repeat: 0,
-                metastate: 0,
-            })?;
-        }
-        Ok(())
+        state.adb()?.shell(&serial, cmd).map(|_| ())
+    })
+    .await
+    .map_err(|e| Error::Other(e.to_string()))?
+}
+
+/// Current display rotation (0–3, i.e. 0°/90°/180°/270°) of a running device.
+/// microVM (Waydroid) devices keep a fixed portrait framebuffer, so when a
+/// game forces landscape the frontend needs the logical rotation to counter-
+/// rotate the canvas; polled by the embedded display (~2 s).
+#[tauri::command]
+pub async fn get_device_rotation(app: AppHandle, instance_id: String) -> Result<u8> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let serial = state.serial_of(&instance_id)?;
+        let adb = state.adb()?;
+        // Preferred source is DisplayManager's mCurrentOrientation (verified
+        // live on Waydroid/Android 13: 0→1→0 tracks user_rotation); the
+        // fallbacks cover other Android releases. `|| true` keeps the exit
+        // code 0 when nothing matches so adb.shell doesn't error.
+        let out = adb.shell(
+            &serial,
+            "dumpsys display 2>/dev/null | grep -m1 -oE 'mCurrentOrientation=[0-3]' || \
+             dumpsys window 2>/dev/null | grep -m1 -oE 'mDisplayRotation=ROTATION_(0|90|180|270)' || \
+             dumpsys input 2>/dev/null | grep -m1 -oE 'SurfaceOrientation: [0-3]' || true",
+        )?;
+        let rot = match out
+            .trim()
+            .rsplit(['=', ' ', '_'])
+            .next()
+            .unwrap_or("0")
+            .trim()
+        {
+            "1" | "90" => 1,
+            "2" | "180" => 2,
+            "3" | "270" => 3,
+            _ => 0,
+        };
+        Ok(rot)
     })
     .await
     .map_err(|e| Error::Other(e.to_string()))?

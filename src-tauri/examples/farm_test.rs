@@ -124,8 +124,7 @@ fn main() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(10);
     let ids: Vec<String> = (0..n).map(|i| format!("farm-lab-{i}")).collect();
-    let scores: Arc<Mutex<Vec<Score>>> =
-        Arc::new(Mutex::new(vec![Score::default(); n]));
+    let scores: Arc<Mutex<Vec<Score>>> = Arc::new(Mutex::new(vec![Score::default(); n]));
 
     // Fresh adb server so a stale one can't poison the run.
     let _ = Command::new(paths::adb_bin()).arg("kill-server").output();
@@ -252,15 +251,14 @@ fn main() {
     host_snapshot("after teardown");
 
     println!("\n==================== SCOREBOARD ====================");
-    println!("{:<12} {:>8} {:>10} {:>5} {:>5} {:>5} {:>6}  err", "instance", "boot_s", "restore_ms", "adbC", "rfb", "adbR", "poke");
+    println!(
+        "{:<12} {:>8} {:>10} {:>5} {:>5} {:>5} {:>6}  err",
+        "instance", "boot_s", "restore_ms", "adbC", "rfb", "adbR", "poke"
+    );
     let mut failures = 0;
     for (i, id) in ids.iter().enumerate() {
         let s = scores.lock().unwrap()[i].clone();
-        let ok = s.error.is_none()
-            && s.adb_cold
-            && s.rfb_cold
-            && s.adb_restored
-            && s.poke_ok == 2;
+        let ok = s.error.is_none() && s.adb_cold && s.rfb_cold && s.adb_restored && s.poke_ok == 2;
         if !ok {
             failures += 1;
         }

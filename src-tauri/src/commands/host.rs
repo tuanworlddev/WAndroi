@@ -40,6 +40,55 @@ pub fn read_image_base64(path: String) -> Result<String> {
     Ok(base64_encode(&bytes))
 }
 
+/// Open (or focus) a floating always-on-top window that streams one device —
+/// independent of the main window, both can view and control simultaneously
+/// (the stream hub fans packets out to every subscriber).
+#[tauri::command]
+pub async fn open_display_window(
+    app: tauri::AppHandle,
+    instance_id: String,
+    name: String,
+) -> Result<()> {
+    use tauri::Manager;
+    // Window labels only allow [a-zA-Z0-9-/:_]; instance ids are UUID-ish but
+    // sanitize anyway so a odd id can't make the label invalid.
+    let safe: String = instance_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    let label = format!("float-{safe}");
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    let url = format!(
+        "index.html?float={}&name={}",
+        urlencode(&instance_id),
+        urlencode(&name)
+    );
+    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App(url.into()))
+        .title(format!("{name} — WAndroid"))
+        .inner_size(400.0, 780.0)
+        .min_inner_size(240.0, 420.0)
+        .always_on_top(true)
+        .build()
+        .map_err(|e| Error::Other(format!("failed to open display window: {e}")))?;
+    Ok(())
+}
+
+fn urlencode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
 fn base64_encode(data: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);

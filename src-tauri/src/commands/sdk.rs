@@ -1,6 +1,5 @@
-use serde::Serialize;
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager};
 
 use crate::core::adb::Adb;
 use crate::core::config::{self, Config};
@@ -33,7 +32,7 @@ impl AppState {
         }
     }
 
-    /// ADB client bound to the internal SDK.
+    /// ADB client bound to the bundled platform-tools.
     pub fn adb(&self) -> Result<Adb> {
         let bin = paths::adb_bin();
         if !bin.is_file() {
@@ -44,16 +43,6 @@ impl AppState {
         Ok(Adb::new(bin.to_string_lossy().into_owned()))
     }
 
-    pub fn emulator_bin(&self) -> Result<String> {
-        let bin = paths::emulator_bin();
-        if !bin.is_file() {
-            return Err(Error::Other(
-                "the emulator is not installed yet — run setup from the Dashboard".into(),
-            ));
-        }
-        Ok(bin.to_string_lossy().into_owned())
-    }
-
     /// Serial of a running instance, or a friendly error.
     pub fn serial_of(&self, instance_id: &str) -> Result<String> {
         let inst = self.db.get_instance(instance_id)?;
@@ -62,7 +51,7 @@ impl AppState {
         })
     }
 
-    /// Engine backing an instance ("qemu" or "microvm").
+    /// Engine backing an instance (always "microvm" on this build).
     pub fn engine_of(&self, instance_id: &str) -> Result<String> {
         Ok(self.db.get_instance(instance_id)?.engine_type)
     }
@@ -74,9 +63,7 @@ impl AppState {
     /// instances adopted from an older app run.
     pub fn microvm_ip_of(&self, instance_id: &str) -> Result<String> {
         let inst = self.db.get_instance(instance_id)?;
-        if let Some(ip) =
-            crate::core::microvm::status(&inst.avd_name).and_then(|vm| vm.guest_ip)
-        {
+        if let Some(ip) = crate::core::microvm::status(&inst.avd_name).and_then(|vm| vm.guest_ip) {
             return Ok(ip);
         }
         let serial = inst.adb_serial.ok_or(Error::AdbOffline {
@@ -100,39 +87,14 @@ impl AppState {
     }
 }
 
-#[derive(Clone, Serialize)]
-pub struct SetupProgress {
-    pub component: String,
-    pub phase: String, // "copying" | "downloading" | "unzipping" | "done" | "error"
-    pub percent: u8,
-}
-
-fn emit_setup(app: &AppHandle, component: &str, phase: &str, percent: u8) {
-    let _ = app.emit(
-        "setup-progress",
-        SetupProgress {
-            component: component.into(),
-            phase: phase.into(),
-            percent,
-        },
-    );
-}
-
 #[tauri::command]
 pub fn get_sdk_status() -> InternalSdkStatus {
     sdk_internal::status()
 }
 
-/// Record license acceptance (required before any download from Google).
-#[tauri::command]
-pub fn accept_licenses(state: State<'_, AppState>) -> Result<()> {
-    let mut cfg = state.config.lock().unwrap();
-    cfg.licenses_accepted = true;
-    config::save(&cfg)
-}
-
-/// First-run setup: install emulator/platform-tools/system image from the
-/// app bundle (instant) or Google's repository (needs license acceptance).
+/// First-run setup: make the bundled adb available under the data dir. adb
+/// always ships in the app, so this is offline and instant — nothing to
+/// download and no licenses to accept.
 #[tauri::command]
 pub async fn run_internal_setup(app: AppHandle) -> Result<InternalSdkStatus> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -144,63 +106,12 @@ pub async fn run_internal_setup(app: AppHandle) -> Result<InternalSdkStatus> {
             }
             *running = true;
         }
-
-        // Downloads require accepted licenses; a complete bundle needs none.
-        let status = sdk_internal::status();
-        let bundle_covers_everything = status.bundle_available && status.bundle_has_image;
-        if !status.ready && !bundle_covers_everything && !state.licenses_accepted() {
-            *state.setup_running.lock().unwrap() = false;
-            return Err(Error::Other(
-                "please accept the Android SDK license terms first".into(),
-            ));
-        }
-
-        let app2 = app.clone();
-        let result = sdk_internal::run_setup(&mut |component, phase, pct| {
-            emit_setup(&app2, component, phase, pct);
-        });
-
+        let result = sdk_internal::run_setup();
         *state.setup_running.lock().unwrap() = false;
-        match &result {
-            Ok(status) => {
-                // First-run bonus: a ready-to-start sample device.
-                if status.ready {
-                    match super::devices::ensure_sample_device(&state.db) {
-                        Ok(Some(inst)) => {
-                            log::info!(target: "setup", "sample device ready: {}", inst.name);
-                            let _ = app.emit("instances-changed", ());
-                        }
-                        Ok(None) => {}
-                        Err(e) => log::warn!(target: "setup", "sample device failed: {e}"),
-                    }
-                }
-                emit_setup(&app, "all", "done", 100);
-            }
-            Err(e) => {
-                log::warn!(target: "setup", "setup failed: {e}");
-                emit_setup(&app, "all", "error", 0);
-            }
+        if let Err(e) = &result {
+            log::warn!(target: "setup", "setup failed: {e}");
         }
         result
-    })
-    .await
-    .map_err(|e| Error::Other(e.to_string()))?
-}
-
-/// Download an additional system image (from the Create Device picker).
-#[tauri::command]
-pub async fn download_system_image(app: AppHandle, package: String) -> Result<()> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
-        if !state.licenses_accepted() {
-            return Err(Error::Other(
-                "please accept the Android SDK license terms first".into(),
-            ));
-        }
-        let app2 = app.clone();
-        sdk_internal::download_image(&package, &mut |component, phase, pct| {
-            emit_setup(&app2, component, phase, pct);
-        })
     })
     .await
     .map_err(|e| Error::Other(e.to_string()))?

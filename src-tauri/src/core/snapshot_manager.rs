@@ -83,9 +83,7 @@ pub fn status(vm_id: &str) -> SnapshotStatus {
     SnapshotStatus {
         exists: true,
         fresh,
-        created_at: meta.and_then(|m| {
-            (!m.created_at.is_empty()).then_some(m.created_at)
-        }),
+        created_at: meta.and_then(|m| (!m.created_at.is_empty()).then_some(m.created_at)),
         state_bytes: std::fs::metadata(snap.state_file())
             .map(|m| m.len())
             .unwrap_or(0),
@@ -122,9 +120,8 @@ pub fn save(vm_id: &str, resume_after: bool) -> Result<SnapshotStatus> {
     // argv; we rebuild them the same way container_android::start did. RAM is
     // taken from the DB by the caller — here we read the live process argv to
     // stay exact even if defaults change.
-    let (ram_mb, cpu_count) = helper_ram_cpus(vm.pid.unwrap_or(0)).ok_or_else(|| {
-        Error::Other(format!("cannot read helper argv for {vm_id} (pid gone?)"))
-    })?;
+    let (ram_mb, cpu_count) = helper_ram_cpus(vm.pid.unwrap_or(0))
+        .ok_or_else(|| Error::Other(format!("cannot read helper argv for {vm_id} (pid gone?)")))?;
 
     let snap = snapshot_for(vm_id);
     let meta = SnapshotMeta {
@@ -277,7 +274,13 @@ mod tests {
     #[test]
     fn helper_argv_parse_finds_ram_cpus() {
         // Simulated: the scan looks for the first plausible "<ram> <cpus>" pair.
-        let toks = ["/x/wandroid-vz", "/k with space", "8192", "5", "console=hvc0"];
+        let toks = [
+            "/x/wandroid-vz",
+            "/k with space",
+            "8192",
+            "5",
+            "console=hvc0",
+        ];
         let mut found = None;
         for w in toks.windows(2) {
             if let (Ok(ram), Ok(cpus)) = (w[0].parse::<u64>(), w[1].parse::<u32>()) {

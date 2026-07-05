@@ -332,7 +332,14 @@ pub fn start_stream(
                 if shared.stop.load(Ordering::Relaxed) {
                     break "stopped".to_string();
                 }
-                match read_message(&mut sock, &mut fb, &mut width, &mut height, &shared, &on_event) {
+                match read_message(
+                    &mut sock,
+                    &mut fb,
+                    &mut width,
+                    &mut height,
+                    &shared,
+                    &on_event,
+                ) {
                     Ok(true) => {
                         // A full frame was produced; request the next update.
                         if request_update(&mut sock, true, width, height).is_err() {

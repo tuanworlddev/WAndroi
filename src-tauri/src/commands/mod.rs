@@ -1,5 +1,4 @@
 pub mod adb;
-pub mod device_extras;
 pub mod devices;
 pub mod host;
 pub mod instances;

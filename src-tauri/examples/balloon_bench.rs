@@ -113,8 +113,8 @@ fn main() {
         let console = lab_dir.join("console.log");
         println!("[{id}] booting…");
         let xpc_before = vz_xpc_pids();
-        let vm = fast_boot::spawn_cold(&cfg, &ctl, &lab_dir.join("vzstate"), &console)
-            .expect("spawn");
+        let vm =
+            fast_boot::spawn_cold(&cfg, &ctl, &lab_dir.join("vzstate"), &console).expect("spawn");
         // Stagger boots so the host isn't slammed by N simultaneous first-boots,
         // and attribute the newly appeared XPC process to this lab.
         std::thread::sleep(Duration::from_secs(8));
@@ -157,7 +157,11 @@ fn main() {
         base_total += r;
         println!("  {}: {:.0} MB host RSS", l.id, r);
     }
-    println!("  TOTAL {:.0} MB · {:.0} MB/instance", base_total, base_total / n as f64);
+    println!(
+        "  TOTAL {:.0} MB · {:.0} MB/instance",
+        base_total,
+        base_total / n as f64
+    );
 
     // ---- deflate ------------------------------------------------------------------
     println!("\n== BALLOON → target {} MB/guest ==", target_mb);

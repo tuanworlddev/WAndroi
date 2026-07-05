@@ -24,7 +24,10 @@ fn main() {
     );
 
     // 1. The helper process must carry the flag.
-    let ps = Command::new("/bin/ps").args(["-axo", "command="]).output().unwrap();
+    let ps = Command::new("/bin/ps")
+        .args(["-axo", "command="])
+        .output()
+        .unwrap();
     let ps = String::from_utf8_lossy(&ps.stdout);
     let helper_line = ps
         .lines()

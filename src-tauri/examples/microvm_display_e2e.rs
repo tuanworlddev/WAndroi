@@ -52,7 +52,10 @@ fn main() {
         .recv_timeout(Duration::from_secs(20))
         .expect("no first frame");
     std::fs::write(format!("{outdir}/e2e_frame0.jpg"), &f0).unwrap();
-    println!("      frame0: {} bytes -> {outdir}/e2e_frame0.jpg", f0.len());
+    println!(
+        "      frame0: {} bytes -> {outdir}/e2e_frame0.jpg",
+        f0.len()
+    );
 
     println!("[4/4] tap (send_touch_event path) + capture change…");
     handle.send_pointer(644, 692, 1).unwrap(); // press an app icon

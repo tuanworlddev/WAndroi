@@ -134,7 +134,8 @@ fn main() {
         .expect("spawn helper");
 
     // The guest powers off when done (helper exits 0).
-    let res = fast_boot::wait_console_marker(&console, "=== BENCH_DONE ===", Duration::from_secs(300));
+    let res =
+        fast_boot::wait_console_marker(&console, "=== BENCH_DONE ===", Duration::from_secs(300));
     let _ = child.wait();
     if res.is_err() {
         eprintln!(

@@ -162,7 +162,9 @@ fn main() {
     let (vs_push, vs_pull) = throughput(&vsock_ep, &payload, bytes);
 
     println!("\n================== RESULT ==================");
-    println!("latency  (median/min ms)   TCP {tcp_med:.1}/{tcp_min:.1}   VSOCK {vs_med:.1}/{vs_min:.1}");
+    println!(
+        "latency  (median/min ms)   TCP {tcp_med:.1}/{tcp_min:.1}   VSOCK {vs_med:.1}/{vs_min:.1}"
+    );
     println!("push     (MB/s)            TCP {tcp_push:.0}          VSOCK {vs_push:.0}");
     println!("pull     (MB/s)            TCP {tcp_pull:.0}          VSOCK {vs_pull:.0}");
     println!("============================================");

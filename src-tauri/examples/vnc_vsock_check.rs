@@ -18,10 +18,8 @@ fn main() {
     let vm = container_android::start(ID, 1536).expect("start");
     println!("adb endpoint: {:?} (vsock = 127.0.0.1)", vm.adb_endpoint);
 
-    let console = std::fs::read_to_string(
-        microvm::microvm_dir().join(ID).join("console.log"),
-    )
-    .unwrap_or_default();
+    let console = std::fs::read_to_string(microvm::microvm_dir().join(ID).join("console.log"))
+        .unwrap_or_default();
     println!(
         "guest markers: VSOCK_ADB_UP={} VSOCK_VNC_UP={} ZRAM_ON={}",
         console.contains("VSOCK_ADB_UP"),

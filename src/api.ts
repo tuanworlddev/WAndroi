@@ -337,6 +337,19 @@ export const sendSwipe = (
 ) =>
   invoke<void>("send_swipe_event", { instanceId, x1, y1, x2, y2, durationMs });
 
+// Mirror a finished pointer gesture onto sync-group slaves in ONE call — the
+// backend decides tap vs swipe. Sent on pointer release; per-event mirroring
+// was racy and intermittently dropped gestures.
+export const syncGesture = (
+  instanceId: string,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  durationMs: number,
+) =>
+  invoke<void>("send_sync_gesture", { instanceId, x1, y1, x2, y2, durationMs });
+
 export const sendKey = (instanceId: string, keycode: number, down: boolean) =>
   invoke<void>("send_key_event", { instanceId, keycode, down });
 
@@ -345,6 +358,15 @@ export const sendText = (instanceId: string, text: string) =>
 
 export const sendDeviceControl = (instanceId: string, action: string) =>
   invoke<void>("send_device_control", { instanceId, action });
+
+/** Logical display rotation 0–3 (0°/90°/180°/270°) — polled so the embedded
+ *  display can counter-rotate microVM devices whose app forced landscape. */
+export const getDeviceRotation = (instanceId: string) =>
+  invoke<number>("get_device_rotation", { instanceId });
+
+/** Open (or focus) a floating always-on-top window streaming this device. */
+export const openDisplayWindow = (instanceId: string, name: string) =>
+  invoke<void>("open_display_window", { instanceId, name });
 
 // ---- V1.3 device extras ----
 

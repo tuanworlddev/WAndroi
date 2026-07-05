@@ -149,14 +149,9 @@ fn main() {
     // ---- 4. restore -----------------------------------------------------------
     let console2 = lab_dir.join("console-restore.log");
     let t_restore_wall = Instant::now();
-    let (mut vm2, restore_ms) = fast_boot::restore_snapshot(
-        &snap,
-        &disk,
-        &ctl_sock,
-        &console2,
-        Duration::from_secs(60),
-    )
-    .expect("restore");
+    let (mut vm2, restore_ms) =
+        fast_boot::restore_snapshot(&snap, &disk, &ctl_sock, &console2, Duration::from_secs(60))
+            .expect("restore");
     let t_adb_restore = wait_adb_ready(&ep, Duration::from_secs(60)).expect("adb after restore");
     let t_restore_total = t_restore_wall.elapsed();
     println!(
@@ -199,7 +194,10 @@ fn main() {
     println!("========================================");
 
     if keep {
-        println!("--keep: lab VM left running at {ep} (pid {})", vm2.child.id());
+        println!(
+            "--keep: lab VM left running at {ep} (pid {})",
+            vm2.child.id()
+        );
     } else {
         vm2.kill();
         let _ = adb(&["disconnect", &ep]);

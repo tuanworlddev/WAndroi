@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[cfg(not(test))]
 use super::paths;
@@ -66,7 +66,10 @@ fn state() -> &'static Mutex<State> {
 #[derive(Clone)]
 struct DispatchJob {
     shell_argv: Vec<String>,
-    delay_range: Option<(f64, f64)>,
+    /// Absolute time before which this job must not run — the "human-like"
+    /// random delay, fixed at enqueue time. A deadline (not a sleep amount) so
+    /// a backlogged queue doesn't stack delays on top of each other.
+    not_before: Option<Instant>,
 }
 
 const QUEUE_CAPACITY: usize = 256;
@@ -269,9 +272,83 @@ pub fn replay_swipe<F>(
     dispatch_argv(instance_id, &argv, resolve);
 }
 
+/// Replay a single tap at `(x, y)` on the master's slaves.
+pub fn replay_tap<F>(instance_id: &str, x: i32, y: i32, resolve: F)
+where
+    F: Fn(&str) -> Option<String>,
+{
+    if !is_active_master(instance_id) {
+        return;
+    }
+    let argv = vec![
+        "input".into(),
+        "tap".into(),
+        x.to_string(),
+        y.to_string(),
+    ];
+    dispatch_argv(instance_id, &argv, resolve);
+}
+
+/// Mirror a COMPLETED pointer gesture in one call: tap if the pointer stayed
+/// within [`TAP_SLOP`], otherwise a swipe with the gesture's real duration.
+///
+/// The display frontend calls this on pointer release instead of routing
+/// per-event down/move/up — those are handled on a thread pool that does not
+/// preserve arrival order, and an UP overtaking its DOWN silently dropped the
+/// whole gesture (see examples/sync_race_test.rs).
+pub fn replay_gesture<F>(
+    instance_id: &str,
+    x1: i32,
+    y1: i32,
+    x2: i32,
+    y2: i32,
+    duration_ms: u32,
+    resolve: F,
+) where
+    F: Fn(&str) -> Option<String>,
+{
+    let dist = f64::from(x2 - x1).hypot(f64::from(y2 - y1));
+    if dist < TAP_SLOP {
+        replay_tap(instance_id, x1, y1, resolve);
+    } else {
+        // Same duration clamp the old TouchUp synthesis used.
+        replay_swipe(
+            instance_id,
+            x1,
+            y1,
+            x2,
+            y2,
+            duration_ms.clamp(20, 3000),
+            resolve,
+        );
+    }
+}
+
 /// Per-group dispatch plan: the built `adb` argvs for each slave + the group's
-/// delay range.
-type DispatchPlan = Vec<(String, Option<(f64, f64)>)>;
+/// delay range. Keyed by adb serial — a slave reachable through several active
+/// groups (or several instance ids mapping to one serial) receives the command
+/// exactly once.
+type DispatchPlan = HashMap<String, Option<(f64, f64)>>;
+
+/// Collect the unique adb serials that should receive the master's next
+/// command, keeping the first delay range seen per serial.
+fn dispatch_plan<F>(instance_id: &str, resolve: F) -> DispatchPlan
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let s = state().lock().unwrap();
+    let mut plan = DispatchPlan::new();
+    for g in s
+        .groups
+        .values()
+        .filter(|g| g.active && g.master_id == instance_id)
+    {
+        for serial in g.slave_ids.iter().filter_map(|id| resolve(id)) {
+            plan.entry(serial).or_insert(g.delay_range);
+        }
+    }
+    plan
+}
 
 /// Fan `argv` out to every slave of `instance_id`'s active groups. Dispatch is
 /// queued per adb serial so each slave preserves event order without spawning an
@@ -280,25 +357,15 @@ fn dispatch_argv<F>(instance_id: &str, argv: &[String], resolve: F)
 where
     F: Fn(&str) -> Option<String>,
 {
-    let targets: DispatchPlan = {
-        let s = state().lock().unwrap();
-        s.groups
-            .values()
-            .filter(|g| g.active && g.master_id == instance_id)
-            .flat_map(|g| {
-                g.slave_ids
-                    .iter()
-                    .filter_map(|id| resolve(id).map(|serial| (serial, g.delay_range)))
-                    .collect::<Vec<_>>()
-            })
-            .collect()
-    };
+    let targets = dispatch_plan(instance_id, resolve);
     for (serial, delay_range) in targets {
+        let not_before = delay_range
+            .map(|(lo, hi)| Instant::now() + Duration::from_secs_f64(random_delay(lo, hi)));
         enqueue_job(
             &serial,
             DispatchJob {
                 shell_argv: argv.to_vec(),
-                delay_range,
+                not_before,
             },
         );
     }
@@ -331,10 +398,10 @@ fn spawn_worker(serial: String, rx: Receiver<DispatchJob>) -> std::io::Result<()
         .name(format!("sync-{serial}"))
         .spawn(move || {
             for job in rx {
-                if let Some((lo, hi)) = job.delay_range {
-                    let d = random_delay(lo, hi);
-                    if d > 0.0 {
-                        std::thread::sleep(std::time::Duration::from_secs_f64(d));
+                if let Some(t) = job.not_before {
+                    let wait = t.saturating_duration_since(Instant::now());
+                    if !wait.is_zero() {
+                        std::thread::sleep(wait);
                     }
                 }
                 run_adb(&serial, &job.shell_argv);
@@ -389,28 +456,70 @@ fn command_summary(shell_argv: &[String]) -> String {
     summary
 }
 
+/// Hard cap on one adb replay. Must exceed the longest legal `input swipe`
+/// duration (replay_swipe clamps to 10s) — this only fires on a WEDGED adb.
+#[cfg(not(test))]
+const ADB_REPLAY_TIMEOUT: Duration = Duration::from_secs(15);
+
 #[cfg(not(test))]
 fn run_adb(serial: &str, shell_argv: &[String]) {
+    // One retry: under multi-VM load adb hiccups transiently, and a dropped
+    // replay silently desyncs a single machine.
+    for attempt in 1..=2 {
+        match run_adb_once(serial, shell_argv) {
+            Ok(()) => return,
+            Err(e) => log::warn!(
+                target: "sync",
+                "adb replay attempt {attempt}/2 failed for {serial}: {} ({e})",
+                command_summary(shell_argv)
+            ),
+        }
+    }
+}
+
+/// One adb replay with a hard timeout — a hung adb must not wedge this slave's
+/// worker thread (and thus all its future sync input) forever.
+#[cfg(not(test))]
+fn run_adb_once(serial: &str, shell_argv: &[String]) -> std::result::Result<(), String> {
+    use std::io::Read;
+    use std::process::Stdio;
+
     let adb = paths::adb_bin();
     let args = adb_args(serial, shell_argv);
-    match std::process::Command::new(adb).args(&args).output() {
-        Ok(output) if output.status.success() => {}
-        Ok(output) => {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            log::warn!(
-                target: "sync",
-                "adb replay failed for {serial}: {} (status: {}, stderr: {})",
-                command_summary(shell_argv),
-                output.status,
-                stderr.trim()
-            );
-        }
-        Err(e) => {
-            log::warn!(
-                target: "sync",
-                "adb replay failed for {serial}: {} ({e})",
-                command_summary(shell_argv)
-            );
+    let mut child = std::process::Command::new(adb)
+        .args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let deadline = Instant::now() + ADB_REPLAY_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => {
+                let mut stderr = String::new();
+                if let Some(mut s) = child.stderr.take() {
+                    let _ = s.read_to_string(&mut stderr);
+                }
+                return Err(format!("status {status}: {}", stderr.trim()));
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!(
+                        "timed out after {}s (killed)",
+                        ADB_REPLAY_TIMEOUT.as_secs()
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e.to_string());
+            }
         }
     }
 }
@@ -586,7 +695,7 @@ mod tests {
             "queue-full-serial",
             DispatchJob {
                 shell_argv: vec!["input".into(), "tap".into(), "1".into(), "2".into()],
-                delay_range: None,
+                not_before: None,
             },
         ));
         assert!(!try_send_job(
@@ -594,7 +703,7 @@ mod tests {
             "queue-full-serial",
             DispatchJob {
                 shell_argv: vec!["input".into(), "tap".into(), "3".into(), "4".into()],
-                delay_range: None,
+                not_before: None,
             },
         ));
     }
@@ -619,5 +728,34 @@ mod tests {
 
         assert_eq!(worker_count_for(&serial), 1);
         remove_group(&g.id);
+    }
+
+    #[test]
+    fn dispatch_plan_dedupes_across_duplicate_groups() {
+        let master = format!("dedup-master-{}", uuid::Uuid::new_v4());
+        let s1 = format!("dedup-s1-{}", uuid::Uuid::new_v4());
+        let s2 = format!("dedup-s2-{}", uuid::Uuid::new_v4());
+        // Three identical active groups (the stacked-Sync-button scenario) must
+        // still target each slave exactly once.
+        let groups: Vec<_> = (0..3)
+            .map(|_| {
+                let g = create_group(&master, vec![s1.clone(), s2.clone()]);
+                set_active(&g.id, true);
+                g
+            })
+            .collect();
+
+        let plan = dispatch_plan(&master, |id| Some(format!("serial-{id}")));
+        assert_eq!(plan.len(), 2);
+        assert!(plan.contains_key(&format!("serial-{s1}")));
+        assert!(plan.contains_key(&format!("serial-{s2}")));
+
+        // Two distinct slave ids resolving to one serial also collapse.
+        let plan = dispatch_plan(&master, |_| Some("shared-serial".into()));
+        assert_eq!(plan.len(), 1);
+
+        for g in groups {
+            remove_group(&g.id);
+        }
     }
 }

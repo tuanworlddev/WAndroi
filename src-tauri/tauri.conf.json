@@ -34,7 +34,8 @@
       "icons/icon.ico"
     ],
     "resources": [
-      "resources"
+      "resources/vz",
+      "resources/sdk/platform-tools"
     ],
     "macOS": {
       "entitlements": "wandroid.entitlements"
