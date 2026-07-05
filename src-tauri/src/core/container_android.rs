@@ -277,6 +277,11 @@ pub fn start(id: &str, memory_mb: u64) -> Result<AndroidVm> {
                     Some(ep) => adb_connect(ep).is_ok(),
                     None => false,
                 };
+                if android_ready {
+                    if let Some(ep) = &endpoint {
+                        apply_perf_settings(ep);
+                    }
+                }
                 return Ok(AndroidVm {
                     id: id.into(),
                     vm,
@@ -292,6 +297,31 @@ pub fn start(id: &str, memory_mb: u64) -> Result<AndroidVm> {
         }
     }
     Err(last.unwrap_or_else(|| Error::Other("Android VM failed to boot".into())))
+}
+
+/// Snappier UI on the GPU-less, software-rendered device: halve animation
+/// durations (also fewer frames for the software compositor to push over VNC).
+/// Goes through `adb shell` — which has a caller package identity —because
+/// `waydroid shell -- settings put` throws in AppOpsService.checkPackage.
+fn apply_perf_settings(endpoint: &str) {
+    let adb = paths::adb_bin();
+    let put = |k: &str, v: &str| {
+        let _ = exec::run(
+            &adb.to_string_lossy(),
+            &["-s", endpoint, "shell", "settings", "put", "global", k, v],
+            None,
+        );
+    };
+    // Snappier UI + fewer frames for the software compositor.
+    put("window_animation_scale", "0.5");
+    put("transition_animation_scale", "0.5");
+    put("animator_duration_scale", "0.5");
+    // Disable heads-up (pop-up) notifications: on this passively-watched display
+    // they slide the notification shade down then back up on their own (e.g. the
+    // download-complete or "configure physical keyboard" notifications), which
+    // reads as the top menu "sliding down by itself". The user can still pull the
+    // shade manually.
+    put("heads_up_notifications_enabled", "0");
 }
 
 /// Shell-quote a path for embedding in an `sh -c` pipeline.
@@ -396,7 +426,9 @@ mod tests {
     fn recommended_config_or_build_error() {
         match recommended_config("vm1") {
             Ok(cfg) => {
-                assert_eq!(cfg.cpu_count, 2);
+                // vCPUs scale with the host (half the cores, clamped 3-6) for
+                // smoother software rendering.
+                assert!((3..=6).contains(&cfg.cpu_count));
                 assert!(cfg.memory_mb >= 2048);
                 assert!(cfg.rootfs.is_some());
             }

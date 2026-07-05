@@ -13,6 +13,17 @@ mount -t sysfs none /sys 2>/dev/null
 mount -t devtmpfs none /dev 2>/dev/null
 mount -t devpts none /dev/pts 2>/dev/null
 mount -t tmpfs tmpfs /run 2>/dev/null
+# /dev/shm is required for wl_shm buffer sharing: the Wayland compositor (sway)
+# and Waydroid's software hwcomposer both allocate shm files, and without it the
+# hwcomposer's Wayland client is disconnected (error -1) in a crash loop, so
+# nothing renders. The base rootfs doesn't mount it, so do it here.
+mkdir -p /dev/shm; mount -t tmpfs -o size=512m tmpfs /dev/shm 2>/dev/null && echo "DEVSHM_OK"
+# /dev/fuse (misc 10:229) — Android 11+ mounts external storage (/sdcard,
+# MediaStore external_primary) via FUSE, and vold opens /dev/fuse to do it.
+# devtmpfs doesn't auto-create it here, so make the node; it gets bind-mounted
+# into the LXC container below. Without it: "Failed to open /dev/fuse", storage
+# is 'unmountable', and apps crash writing downloads / Files can't list /sdcard.
+[ -e /dev/fuse ] || mknod -m 666 /dev/fuse c 10 229 2>/dev/null && echo "DEVFUSE_OK"
 # cgroup2 unified + controllers (LXC/Android need writable cgroups)
 mkdir -p /sys/fs/cgroup
 mount -t cgroup2 none /sys/fs/cgroup 2>/dev/null && echo "CGROUP2_OK"
@@ -35,7 +46,45 @@ echo "PHASE waydroid-config"
 sed -i 's/cgroup:ro/cgroup:rw:force/' /var/lib/waydroid/lxc/waydroid/config
 grep -q dev/hw_random /var/lib/waydroid/lxc/waydroid/config || \
   echo 'lxc.mount.entry = /dev/hwrng dev/hw_random none bind,create=file,optional 0 0' >> /var/lib/waydroid/lxc/waydroid/config
+# bind /dev/fuse into the container so vold can mount external storage (FUSE)
+grep -q 'dev/fuse' /var/lib/waydroid/lxc/waydroid/config || \
+  echo 'lxc.mount.entry = /dev/fuse dev/fuse none bind,create=file,optional 0 0' >> /var/lib/waydroid/lxc/waydroid/config
 echo "LXC_CONFIG=$([ -f /var/lib/waydroid/lxc/waydroid/config ] && echo OK || echo MISSING)"
+
+echo "PHASE vintf-omx-fix"
+# scrcpy/MediaCodec screen capture needs an H.264 encoder. This VANILLA image
+# ships a working software one (c2.android.avc.encoder via mediaswcodec/Codec2),
+# but its vendor VINTF manifest ALSO declares android.hardware.media.omx
+# (IOmxStore) while shipping NO omx service binary. So the first MediaCodecList
+# build calls IOmxStore::getService(), which blocks with 10s retries forever
+# ("android.hardware.media.omx@1.0::IOmxStore is not registered") — MediaCodecList
+# never returns, and scrcpy (and even `screencap`) hang before a single frame.
+# Fix: drop the omx <hal> block via Waydroid's vendor overlay (a lowerdir that
+# shadows the image), so codec enumeration falls back to Codec2 and completes.
+OVL=/var/lib/waydroid/overlay/vendor/etc/vintf
+if ! grep -q '</manifest>' "$OVL/manifest.xml" 2>/dev/null; then
+  VIMG=$(ls /var/lib/waydroid/images/vendor.img 2>/dev/null | head -1)
+  SRC=""
+  if [ -n "$VIMG" ]; then
+    mkdir -p /tmp/vmnt
+    mount -o ro,loop "$VIMG" /tmp/vmnt 2>/dev/null && [ -f /tmp/vmnt/etc/vintf/manifest.xml ] && SRC=/tmp/vmnt/etc/vintf/manifest.xml
+  fi
+  [ -f "$SRC" ] || SRC=/var/lib/waydroid/rootfs/vendor/etc/vintf/manifest.xml
+  if [ -f "$SRC" ]; then
+    mkdir -p "$OVL"
+    awk '
+      /<hal format="hidl">/ { blk=$0; inh=1; next }
+      inh { blk=blk"\n"$0; if ($0 ~ /<\/hal>/) { if (blk !~ /android.hardware.media.omx/) print blk; inh=0 } next }
+      { print }
+    ' "$SRC" > "$OVL/manifest.xml"
+    echo "VINTF_OMX_FIX omx_left=$(grep -c media.omx "$OVL/manifest.xml") bytes=$(wc -c < "$OVL/manifest.xml")"
+  else
+    echo "VINTF_OMX_FIX_NO_SRC"
+  fi
+  mountpoint -q /tmp/vmnt 2>/dev/null && umount /tmp/vmnt 2>/dev/null
+else
+  echo "VINTF_OMX_FIX_CACHED"
+fi
 
 echo "PHASE dbus"
 rm -f /run/dbus/system_bus_socket
@@ -45,18 +94,48 @@ dbus-daemon --system --fork 2>/tmp/dbus.log; sleep 1
 dbus-send --system --dest=org.freedesktop.DBus --type=method_call --print-reply \
   /org/freedesktop/DBus org.freedesktop.DBus.ListNames >/dev/null 2>&1 && echo "DBUS_SYSTEM_OK" || echo "DBUS_SYSTEM_FAIL"
 
-echo "PHASE container"
-nohup waydroid container start >/tmp/wc.log 2>&1 &
+echo "PHASE compositor"
+# The Android hwcomposer connects to the Wayland compositor when the container
+# starts, so sway must be up BEFORE waydroid — Android renders into sway (a
+# wlroots compositor) so wayvnc can screen-copy it for the app's embedded
+# display (Waydroid has no working H.264 encoder for scrcpy). sway/cage refuse
+# to run as root, so it runs as an unprivileged 'wl' user; the guest kernel's
+# vkms virtual DRM device gives wlroots a GPU-less pixman output. Everything
+# Waydroid touches shares XDG_RUNTIME_DIR=/run/user/1000 so the compositor,
+# pulse, and dbus sockets line up when bind-mounted into the LXC container.
+if ! command -v sway >/dev/null || ! command -v wayvnc >/dev/null; then
+  apt-get update >/dev/null 2>&1
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    sway wayvnc xwayland >/tmp/disp-apt.log 2>&1
+fi
+id wl >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash wl
+usermod -aG video,render,input wl 2>/dev/null
+install -d -o wl -g wl -m 711 /run/user/1000
+mkdir -p /run/user/1000/pulse; : > /run/user/1000/pulse/native; chown -R wl:wl /run/user/1000
+[ -e /dev/dri/card0 ] && chmod 0666 /dev/dri/card0
+nohup seatd >/tmp/seatd.log 2>&1 & sleep 2
+chmod 0666 /run/seatd.sock 2>/dev/null
+mkdir -p /home/wl/.config/sway
+# transform 90 rotates the (landscape-only vkms) output to PORTRAIT so Waydroid
+# configures Android as a phone (tall) display, not an iPad-style landscape one.
+printf 'output Virtual-1 transform 90\ndefault_border none\nxwayland disable\nfocus_follows_mouse no\n' > /home/wl/.config/sway/config
+chown -R wl:wl /home/wl/.config
+pulseaudio --start --exit-idle-time=-1 2>/dev/null || true
+SWENV="HOME=/home/wl XDG_RUNTIME_DIR=/run/user/1000 WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 XDG_SEAT=seat0"
+# shellcheck disable=SC2086
+nohup setpriv --reuid=1000 --regid=1000 --init-groups env -i $SWENV sway >/tmp/sway.log 2>&1 &
+for i in $(seq 1 15); do [ -S /run/user/1000/wayland-1 ] && break; sleep 1; done
+chmod 0777 /run/user/1000/wayland-1 2>/dev/null
+echo "SWAY=$([ -S /run/user/1000/wayland-1 ] && echo OK || echo MISSING)"
 
 echo "PHASE session"
-export XDG_RUNTIME_DIR=/run/user/0; mkdir -p $XDG_RUNTIME_DIR/pulse; chmod 700 $XDG_RUNTIME_DIR
-pulseaudio --start --exit-idle-time=-1 2>/dev/null; sleep 1
-[ -e $XDG_RUNTIME_DIR/pulse/native ] || : > $XDG_RUNTIME_DIR/pulse/native
-nohup seatd >/tmp/seatd.log 2>&1 & sleep 2
-nohup weston --backend=headless-backend.so --socket=wayland-0 --idle-time=0 >/tmp/weston.log 2>&1 & sleep 4
-[ -S $XDG_RUNTIME_DIR/wayland-0 ] && echo "WESTON_SOCKET_OK"
+# Run the container + session under the SAME runtime dir + display as sway.
+export XDG_RUNTIME_DIR=/run/user/1000
+export WAYLAND_DISPLAY=wayland-1
 eval "$(dbus-launch --sh-syntax)"
-export WAYLAND_DISPLAY=wayland-0
+echo "$DBUS_SESSION_BUS_ADDRESS" > /tmp/wd.dbus
+nohup waydroid container start >/tmp/wc.log 2>&1 &
+sleep 2
 nohup waydroid session start >/tmp/ws.log 2>&1 &
 
 echo "PHASE boot-wait"
@@ -105,11 +184,55 @@ if command -v socat >/dev/null; then
 fi
 ss -ltn 2>/dev/null | grep -q ':5555' && echo "VM_5555_LISTENING"
 echo "ANDROID_ADB=$IP:5555"
+
+echo "PHASE net-fix"
+# Waydroid's dnsmasq hands the container a full DHCP lease (IP + gateway
+# 192.168.240.1 + DNS), but Android's ConnectivityService often fails to program
+# the default route into netd during boot ("networkAddRouteParcel: No such
+# device" — eth0 isn't ready yet), so the device has an IP but NO internet and
+# apps like the browser fail with ERR_ADDRESS_UNREACHABLE. Re-assert the default
+# route + DNS in the container (main table for validation + netd's per-network
+# table for apps) until it reaches the internet.
+WGW=192.168.240.1
+for i in $(seq 1 8); do
+  waydroid shell -- ip route replace default via "$WGW" dev eth0 2>/dev/null
+  NETID=$(waydroid shell -- dumpsys connectivity 2>/dev/null | grep -oE 'network\{[0-9]+\}' | head -1 | tr -dc '0-9')
+  [ -n "$NETID" ] && waydroid shell -- ndc network route add "$NETID" eth0 0.0.0.0/0 "$WGW" 2>/dev/null
+  waydroid shell -- setprop net.dns1 "$WGW" 2>/dev/null
+  waydroid shell -- setprop net.dns2 8.8.8.8 2>/dev/null
+  if waydroid shell -- ping -c1 -W2 8.8.8.8 >/dev/null 2>&1; then
+    echo "ANDROID_NET_OK after ${i} tries (netid=$NETID)"; break
+  fi
+  sleep 3
+done
+
+# NOTE: UI perf tuning (halving animation scales — snappier + fewer frames for
+# the software compositor to push over VNC) is applied from the host via `adb
+# shell settings put` after boot (container_android::apply_perf_settings),
+# because `waydroid shell -- settings put` has no caller package and throws in
+# AppOpsService.checkPackage.
+
+echo "PHASE display"
+# Show the whole Android screen as a single sway window, then expose sway over
+# VNC (RFB) on the VM's :5900 for the host app's embedded display. show-full-ui
+# talks to the session's platform service on the session dbus, so reuse it.
+nohup env XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 \
+  DBUS_SESSION_BUS_ADDRESS="$(cat /tmp/wd.dbus 2>/dev/null)" \
+  waydroid show-full-ui >/tmp/fullui.log 2>&1 &
+sleep 2
+# shellcheck disable=SC2086
+nohup setpriv --reuid=1000 --regid=1000 --init-groups \
+  env -i HOME=/home/wl XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 \
+  wayvnc --max-fps 60 0.0.0.0 5900 >/tmp/wayvnc.log 2>&1 &
+sleep 3
+echo "WAYVNC=$(ss -ltn 2>/dev/null | grep -q ':5900' && echo UP || echo DOWN)"
+abc_marker
 echo "=== START_DONE ==="
 
-# Supervisor: the adb bridge (socat proxy + Android's adbd) can die under load
-# (e.g. a burst of scrcpy connections), which strands the device "offline" with
-# no recovery. Keep both alive so adb stays reachable.
+# Supervisor: the adb bridge (socat proxy + Android's adbd) and the display
+# server (wayvnc) + full-UI window can die under load, stranding the device with
+# no recovery. Keep them all alive.
+WD_DBUS="$(cat /tmp/wd.dbus 2>/dev/null)"
 while true; do
   if ! pgrep -f "socat TCP-LISTEN:5555" >/dev/null 2>&1; then
     nohup socat TCP-LISTEN:5555,fork,reuseaddr TCP:"$AIP":5555 >/dev/null 2>&1 &
@@ -117,6 +240,17 @@ while true; do
   if ! waydroid shell -- ss -ltn 2>/dev/null | grep -q ':5555'; then
     waydroid shell -- setprop service.adb.tcp.port 5555 2>/dev/null
     waydroid shell -- start adbd 2>/dev/null
+  fi
+  # NOTE: do NOT re-run `waydroid show-full-ui` here. It's a one-shot command
+  # that returns after asking Waydroid to show the full UI (the window then stays
+  # mapped in sway on its own). Re-running it every loop churned SystemUI's
+  # disable state ~every 10s, which popped the notification/QS shade open then
+  # closed by itself — the "top menu slides down on its own" bug.
+  # keep the VNC display server alive (revive if it crashes under load)
+  if ! pgrep -f "wayvnc --max-fps 60 0.0.0.0 5900" >/dev/null 2>&1; then
+    nohup setpriv --reuid=1000 --regid=1000 --init-groups \
+      env -i HOME=/home/wl XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 \
+      wayvnc --max-fps 60 0.0.0.0 5900 >/tmp/wayvnc.log 2>&1 &
   fi
   sleep 10
 done

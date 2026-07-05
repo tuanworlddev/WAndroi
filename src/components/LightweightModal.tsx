@@ -29,9 +29,15 @@ export default function LightweightModal({ onClose }: { onClose: () => void }) {
   const [freeMb, setFreeMb] = useState<number | null>(null);
 
   useEffect(() => {
-    microvmAndroidAvailable().then(setAvailable).catch(() => setAvailable(false));
-    microvmBaseProvisioned().then(setProvisioned).catch(() => setProvisioned(false));
-    microvmHostFreeMb().then(setFreeMb).catch(() => {});
+    microvmAndroidAvailable()
+      .then(setAvailable)
+      .catch(() => setAvailable(false));
+    microvmBaseProvisioned()
+      .then(setProvisioned)
+      .catch(() => setProvisioned(false));
+    microvmHostFreeMb()
+      .then(setFreeMb)
+      .catch(() => {});
     const un = listen<{ percent: number; message: string }>(
       "microvm-provision-progress",
       (e) => setProgress({ pct: e.payload.percent, msg: e.payload.message }),
@@ -82,7 +88,10 @@ export default function LightweightModal({ onClose }: { onClose: () => void }) {
             <Smartphone className="size-4 text-emerald-600" /> New lightweight
             instance
           </h2>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600">
+          <button
+            onClick={onClose}
+            className="text-gray-400 hover:text-gray-600"
+          >
             <X className="size-4" />
           </button>
         </div>
@@ -97,9 +106,10 @@ export default function LightweightModal({ onClose }: { onClose: () => void }) {
           {capacity != null && (
             <>
               {" "}
-              With your current free RAM you can run about{" "}
-              <b>~{capacity}</b> lightweight instance{capacity === 1 ? "" : "s"} at
-              once.
+              With your current free RAM you can run about <b>
+                ~{capacity}
+              </b>{" "}
+              lightweight instance{capacity === 1 ? "" : "s"} at once.
             </>
           )}
         </p>
@@ -164,7 +174,8 @@ export default function LightweightModal({ onClose }: { onClose: () => void }) {
               />
               <span className="text-xs text-gray-400">
                 Capped per instance; 2 GB fits Android 13 and lets the most run
-                at once. Storage is the shared 16 GB base image (not per-device).
+                at once. Storage is the shared 16 GB base image (not
+                per-device).
               </span>
             </label>
             <div className="flex justify-end gap-2">

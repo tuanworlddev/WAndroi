@@ -14,6 +14,7 @@ pub struct AppState {
     pub config: Mutex<Config>,
     pub db: Db,
     pub setup_running: Mutex<bool>,
+    sync_groups_loaded: Mutex<bool>,
 }
 
 impl Default for AppState {
@@ -28,6 +29,7 @@ impl AppState {
             config: Mutex::new(config::load()),
             db: Db::open_default().expect("failed to open the WAndroid database"),
             setup_running: Mutex::new(false),
+            sync_groups_loaded: Mutex::new(false),
         }
     }
 
@@ -60,8 +62,30 @@ impl AppState {
         })
     }
 
+    /// Engine backing an instance ("qemu" or "microvm").
+    pub fn engine_of(&self, instance_id: &str) -> Result<String> {
+        Ok(self.db.get_instance(instance_id)?.engine_type)
+    }
+
+    /// For a running microVM, the guest VM IP (its adb serial is `<ip>:5555`);
+    /// wayvnc for the embedded display listens on `<ip>:5900`.
+    pub fn microvm_ip_of(&self, instance_id: &str) -> Result<String> {
+        let serial = self.serial_of(instance_id)?;
+        Ok(serial.split(':').next().unwrap_or(&serial).to_string())
+    }
+
     pub fn licenses_accepted(&self) -> bool {
         self.config.lock().unwrap().licenses_accepted
+    }
+
+    pub fn ensure_sync_groups_loaded(&self) -> Result<()> {
+        let mut loaded = self.sync_groups_loaded.lock().unwrap();
+        if !*loaded {
+            let groups = self.db.list_sync_groups()?;
+            crate::core::sync_manager::replace_groups(groups);
+            *loaded = true;
+        }
+        Ok(())
     }
 }
 

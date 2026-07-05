@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use super::config::wandroid_dir;
 use super::error::{Error, Result};
+use super::sync_manager::SyncGroup;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Instance {
@@ -120,13 +121,23 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS keymap_profiles (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  package TEXT NOT NULL,
-  mappings_json TEXT NOT NULL DEFAULT '[]'
-);
-";
+	CREATE TABLE IF NOT EXISTS keymap_profiles (
+	  id TEXT PRIMARY KEY,
+	  name TEXT NOT NULL,
+	  package TEXT NOT NULL,
+	  mappings_json TEXT NOT NULL DEFAULT '[]'
+	);
+	CREATE TABLE IF NOT EXISTS sync_groups (
+	  id TEXT PRIMARY KEY,
+	  master_id TEXT NOT NULL,
+	  slave_ids_json TEXT NOT NULL DEFAULT '[]',
+	  active INTEGER NOT NULL DEFAULT 0,
+	  delay_min_sec REAL,
+	  delay_max_sec REAL,
+	  created_at TEXT NOT NULL,
+	  updated_at TEXT NOT NULL
+	);
+	";
 
 fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
@@ -135,6 +146,19 @@ fn now() -> String {
 /// Additive migrations for databases created before a column existed. Each is
 /// idempotent (only runs if the column is missing).
 fn migrate(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS sync_groups (
+          id TEXT PRIMARY KEY,
+          master_id TEXT NOT NULL,
+          slave_ids_json TEXT NOT NULL DEFAULT '[]',
+          active INTEGER NOT NULL DEFAULT 0,
+          delay_min_sec REAL,
+          delay_max_sec REAL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );",
+    )?;
+
     let has_col = |table: &str, col: &str| -> Result<bool> {
         let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
         let cols = stmt
@@ -176,6 +200,66 @@ fn row_to_instance(row: &Row) -> rusqlite::Result<Instance> {
     })
 }
 
+fn row_to_sync_group(row: &Row) -> rusqlite::Result<SyncGroup> {
+    let slave_ids_json: String = row.get("slave_ids_json")?;
+    let slave_ids = serde_json::from_str(&slave_ids_json).unwrap_or_default();
+    let delay_min_sec: Option<f64> = row.get("delay_min_sec")?;
+    let delay_max_sec: Option<f64> = row.get("delay_max_sec")?;
+    let delay_range = match (delay_min_sec, delay_max_sec) {
+        (Some(lo), Some(hi)) if hi > 0.0 => Some((lo.max(0.0), hi.max(lo.max(0.0)))),
+        _ => None,
+    };
+    Ok(SyncGroup {
+        id: row.get("id")?,
+        master_id: row.get("master_id")?,
+        slave_ids,
+        active: row.get::<_, i64>("active")? != 0,
+        delay_range,
+    })
+}
+
+fn list_sync_groups_locked(conn: &Connection) -> Result<Vec<SyncGroup>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, master_id, slave_ids_json, active, delay_min_sec, delay_max_sec
+         FROM sync_groups
+         ORDER BY created_at, id",
+    )?;
+    let rows = stmt.query_map([], row_to_sync_group)?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+fn upsert_sync_group_locked(conn: &Connection, group: &SyncGroup) -> Result<()> {
+    let slave_ids_json = serde_json::to_string(&group.slave_ids)
+        .map_err(|e| Error::Other(format!("sync group serialize: {e}")))?;
+    let (delay_min_sec, delay_max_sec) = group
+        .delay_range
+        .map(|(lo, hi)| (Some(lo.max(0.0)), Some(hi.max(lo.max(0.0)))))
+        .unwrap_or((None, None));
+    let ts = now();
+    conn.execute(
+        "INSERT INTO sync_groups
+           (id, master_id, slave_ids_json, active, delay_min_sec, delay_max_sec, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+         ON CONFLICT(id) DO UPDATE SET
+           master_id = excluded.master_id,
+           slave_ids_json = excluded.slave_ids_json,
+           active = excluded.active,
+           delay_min_sec = excluded.delay_min_sec,
+           delay_max_sec = excluded.delay_max_sec,
+           updated_at = excluded.updated_at",
+        params![
+            group.id,
+            group.master_id,
+            slave_ids_json,
+            if group.active { 1_i64 } else { 0_i64 },
+            delay_min_sec,
+            delay_max_sec,
+            ts,
+        ],
+    )?;
+    Ok(())
+}
+
 impl Db {
     pub fn open_default() -> Result<Self> {
         std::fs::create_dir_all(wandroid_dir())?;
@@ -195,6 +279,7 @@ impl Db {
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
+        migrate(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -293,6 +378,73 @@ impl Db {
             return Err(Error::InstanceNotFound { id: id.into() });
         }
         Ok(())
+    }
+
+    // ---- sync groups ----
+
+    pub fn list_sync_groups(&self) -> Result<Vec<SyncGroup>> {
+        let conn = self.conn.lock().unwrap();
+        list_sync_groups_locked(&conn)
+    }
+
+    pub fn get_sync_group(&self, id: &str) -> Result<SyncGroup> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, master_id, slave_ids_json, active, delay_min_sec, delay_max_sec
+             FROM sync_groups
+             WHERE id = ?1",
+            [id],
+            row_to_sync_group,
+        )
+        .map_err(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => Error::Other("sync group not found".into()),
+            other => Error::Db(other),
+        })
+    }
+
+    pub fn create_sync_group(&self, master_id: &str, slave_ids: Vec<String>) -> Result<SyncGroup> {
+        let group = SyncGroup {
+            id: uuid::Uuid::new_v4().to_string(),
+            master_id: master_id.to_string(),
+            slave_ids,
+            active: false,
+            delay_range: None,
+        };
+        self.save_sync_group(&group)
+    }
+
+    pub fn save_sync_group(&self, group: &SyncGroup) -> Result<SyncGroup> {
+        let conn = self.conn.lock().unwrap();
+        upsert_sync_group_locked(&conn, group)?;
+        drop(conn);
+        self.get_sync_group(&group.id)
+    }
+
+    pub fn delete_sync_group(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM sync_groups WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn forget_instance_from_sync_groups(&self, instance_id: &str) -> Result<Vec<SyncGroup>> {
+        let conn = self.conn.lock().unwrap();
+        let mut groups = list_sync_groups_locked(&conn)?;
+        for group in &mut groups {
+            if group.master_id == instance_id {
+                conn.execute("DELETE FROM sync_groups WHERE id = ?1", [group.id.as_str()])?;
+                continue;
+            }
+            let before = group.slave_ids.len();
+            group.slave_ids.retain(|id| id != instance_id);
+            if group.slave_ids.len() != before {
+                if group.slave_ids.is_empty() {
+                    conn.execute("DELETE FROM sync_groups WHERE id = ?1", [group.id.as_str()])?;
+                } else {
+                    upsert_sync_group_locked(&conn, group)?;
+                }
+            }
+        }
+        list_sync_groups_locked(&conn)
     }
 
     // ---- keymap profiles ----
@@ -495,6 +647,59 @@ mod tests {
     }
 
     #[test]
+    fn sync_group_crud_roundtrip() {
+        let db = Db::open_in_memory().unwrap();
+        let group = db
+            .create_sync_group("sync-master", vec!["sync-s1".into(), "sync-s2".into()])
+            .unwrap();
+        assert_eq!(group.master_id, "sync-master");
+        assert_eq!(group.slave_ids, vec!["sync-s1", "sync-s2"]);
+        assert!(!group.active);
+        assert_eq!(group.delay_range, None);
+
+        let mut updated = group.clone();
+        updated.active = true;
+        updated.delay_range = Some((0.2, 0.8));
+        let saved = db.save_sync_group(&updated).unwrap();
+        assert!(saved.active);
+        assert_eq!(saved.delay_range, Some((0.2, 0.8)));
+
+        let listed = db.list_sync_groups().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, group.id);
+
+        db.delete_sync_group(&group.id).unwrap();
+        assert!(db.list_sync_groups().unwrap().is_empty());
+    }
+
+    #[test]
+    fn sync_forget_instance_updates_persisted_groups() {
+        let db = Db::open_in_memory().unwrap();
+        let g1 = db
+            .create_sync_group(
+                "forget-master",
+                vec!["forget-s1".into(), "forget-s2".into()],
+            )
+            .unwrap();
+        let g2 = db
+            .create_sync_group("forget-deleted-master", vec!["forget-s3".into()])
+            .unwrap();
+
+        let remaining = db.forget_instance_from_sync_groups("forget-s1").unwrap();
+        let kept = remaining.iter().find(|g| g.id == g1.id).unwrap();
+        assert_eq!(kept.slave_ids, vec!["forget-s2"]);
+
+        let remaining = db.forget_instance_from_sync_groups("forget-s2").unwrap();
+        assert!(remaining.iter().all(|g| g.id != g1.id));
+        assert!(remaining.iter().any(|g| g.id == g2.id));
+
+        let remaining = db
+            .forget_instance_from_sync_groups("forget-deleted-master")
+            .unwrap();
+        assert!(remaining.iter().all(|g| g.id != g2.id));
+    }
+
+    #[test]
     fn microvm_instance_engine_type() {
         let db = Db::open_in_memory().unwrap();
         let mut spec = sample();
@@ -534,6 +739,14 @@ mod tests {
             })
             .unwrap();
         assert_eq!(engine, "qemu");
+        let sync_table_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sync_groups'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(sync_table_count, 1);
         // Idempotent second run.
         migrate(&conn).unwrap();
     }

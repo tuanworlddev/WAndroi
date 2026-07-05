@@ -31,4 +31,9 @@ chrono = "0.4.45"
 uuid = { version = "1.23.4", features = ["v4"] }
 log = { version = "0.4.33", features = ["std"] }
 rand = "0.8"
+# microVM (Waydroid) embedded display: the RFB/VNC client reads RAW framebuffer
+# rects from the in-guest wayvnc and re-encodes each frame to JPEG for the
+# frontend canvas (Waydroid has no working MediaCodec H.264 encoder, so scrcpy
+# can't be used there — see core/vnc_video.rs).
+jpeg-encoder = "0.6"
 

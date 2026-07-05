@@ -216,7 +216,8 @@ export const microvmStartAndroid = (id: string) =>
 export const microvmBaseProvisioned = () =>
   invoke<boolean>("microvm_base_provisioned");
 /** Provision the shared base rootfs once (~20-40 min); emits microvm-provision-progress. */
-export const microvmProvisionBase = () => invoke<void>("microvm_provision_base");
+export const microvmProvisionBase = () =>
+  invoke<void>("microvm_provision_base");
 /** Create a lightweight (microVM/Waydroid) instance from the provisioned base. */
 export const createMicrovmInstance = (name: string, ramMb?: number) =>
   invoke<Instance>("create_microvm_instance", { name, ramMb });
@@ -224,8 +225,11 @@ export const createMicrovmInstance = (name: string, ramMb?: number) =>
 // ---- multi-instance input sync ----
 export const createSyncGroup = (masterId: string, slaveIds: string[]) =>
   invoke<SyncGroup>("create_sync_group", { masterId, slaveIds });
-export const updateSyncDelay = (groupId: string, minSec: number, maxSec: number) =>
-  invoke<SyncGroup>("update_sync_delay", { groupId, minSec, maxSec });
+export const updateSyncDelay = (
+  groupId: string,
+  minSec: number,
+  maxSec: number,
+) => invoke<SyncGroup>("update_sync_delay", { groupId, minSec, maxSec });
 export const setSyncActive = (groupId: string, active: boolean) =>
   invoke<SyncGroup>("set_sync_active", { groupId, active });
 export const getSyncGroups = () => invoke<SyncGroup[]>("get_sync_groups");
@@ -235,8 +239,10 @@ export const syncMachineCount = (masterId: string) =>
   invoke<number>("sync_machine_count", { masterId });
 
 // ---- per-instance proxy ----
-export const setInstanceProxy = (instanceId: string, proxy: ProxyConfig | null) =>
-  invoke<void>("set_instance_proxy", { instanceId, proxy });
+export const setInstanceProxy = (
+  instanceId: string,
+  proxy: ProxyConfig | null,
+) => invoke<void>("set_instance_proxy", { instanceId, proxy });
 export const getInstanceProxy = (instanceId: string) =>
   invoke<ProxyConfig | null>("get_instance_proxy", { instanceId });
 
@@ -254,7 +260,7 @@ export interface StreamStats {
 
 /** Binary packets from the backend stream channel. */
 export interface StreamPacket {
-  kind: "session" | "config" | "frame" | "closed";
+  kind: "session" | "config" | "frame" | "closed" | "jpeg";
   keyframe: boolean;
   ptsUs: number;
   payload: Uint8Array;
@@ -262,7 +268,9 @@ export interface StreamPacket {
 
 function parseStreamPacket(data: ArrayBuffer): StreamPacket {
   const view = new DataView(data);
-  const kinds = ["session", "config", "frame", "closed"] as const;
+  // index matches the backend packet `kind` byte (see commands/stream.rs):
+  // 0=session 1=config 2=frame(H.264) 3=closed 4=jpeg(microVM/VNC)
+  const kinds = ["session", "config", "frame", "closed", "jpeg"] as const;
   return {
     kind: kinds[view.getUint8(0)] ?? "closed",
     keyframe: (view.getUint8(1) & 1) === 1,

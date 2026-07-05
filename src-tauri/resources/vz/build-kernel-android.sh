@@ -77,9 +77,15 @@ bash scripts/config \\
   --enable BRIDGE_NETFILTER \\
   --enable CGROUPS --enable MEMCG --enable CGROUP_PIDS \\
   --enable BLK_DEV_INITRD --enable DEVTMPFS --enable DEVTMPFS_MOUNT \\
-  --enable PSI --enable IKCONFIG --enable IKCONFIG_PROC
+  --enable PSI --enable IKCONFIG --enable IKCONFIG_PROC \\
+  --enable DRM --enable DRM_VKMS --enable DRM_GEM_SHMEM_HELPER \\
+  --enable DMABUF_HEAPS --enable DMABUF_HEAPS_SYSTEM \\
+  --enable FUSE_FS --enable FUSE_PASSTHROUGH --enable QUOTA \\
+  --enable QFMT_V2 --enable TMPFS_XATTR --enable TMPFS_POSIX_ACL
 make olddefconfig >/dev/null 2>&1
 grep -q CONFIG_ANDROID_BINDER_IPC=y .config || { echo CONFIG_FAIL; poweroff -f; }
+grep -q CONFIG_DRM_VKMS=y .config || { echo VKMS_CONFIG_FAIL; poweroff -f; }
+grep -q CONFIG_FUSE_FS=y .config || { echo FUSE_CONFIG_FAIL; poweroff -f; }
 make -j\$(nproc) Image 2>&1 | tail -2
 IMG=arch/arm64/boot/Image
 [ -f \$IMG ] || { echo KERNEL_BUILD_FAIL; poweroff -f; }

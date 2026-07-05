@@ -20,3 +20,4 @@ pub mod scrcpy_control;
 pub mod scrcpy_video;
 pub mod sdk_internal;
 pub mod sync_manager;
+pub mod vnc_video;

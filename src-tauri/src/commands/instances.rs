@@ -26,7 +26,11 @@ pub fn update_instance(
 
 #[tauri::command]
 pub fn delete_instance_record(state: State<'_, AppState>, id: String) -> Result<()> {
-    state.db.delete_instance(&id)
+    state.db.delete_instance(&id)?;
+    let groups = state.db.forget_instance_from_sync_groups(&id)?;
+    crate::core::sync_manager::replace_groups(groups);
+    crate::core::sync_manager::forget_instance(&id);
+    Ok(())
 }
 
 #[tauri::command]

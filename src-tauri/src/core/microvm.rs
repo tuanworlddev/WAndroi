@@ -75,11 +75,17 @@ impl VmConfig {
         let initrd = resource("guest-initramfs-android.gz")
             .or_else(|| resource("guest-initramfs.gz"))
             .ok_or_else(|| Error::Other("Android guest initramfs missing".into()))?;
+        // The display is software-rendered (pixman) and the compositor + Android
+        // are CPU-bound, so more vCPUs make it noticeably smoother. Scale with
+        // the host but leave headroom for macOS + other instances: half the
+        // cores, clamped to 3-6.
+        let host_cores = std::thread::available_parallelism()
+            .map(|n| n.get() as u32)
+            .unwrap_or(4);
+        let cpu_count = (host_cores / 2).clamp(3, 6);
         Ok(Self {
             id: id.into(),
-            // 2 vCPUs: enough for Android, and with several instances 4-each
-            // oversubscribed the host cores for no gain.
-            cpu_count: 2,
+            cpu_count,
             memory_mb,
             kernel_image: kernel,
             initrd,

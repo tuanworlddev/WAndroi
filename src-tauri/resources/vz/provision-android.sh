@@ -52,8 +52,13 @@ chroot /mnt /bin/bash -c '
   export DEBIAN_FRONTEND=noninteractive
   curl -s https://repo.waydro.id | bash 2>&1 | tail -1
   apt-get update 2>&1 | tail -1
-  apt-get install -y waydroid lxc python3 dbus dbus-x11 weston seatd iptables socat 2>&1 | tail -1
-  command -v waydroid >/dev/null
+  # sway (+xwayland) is the wlroots compositor Waydroid renders into so wayvnc
+  # can screen-copy it for the embedded display (Waydroid has no H.264 encoder
+  # for scrcpy). weston/seatd stay for the seat manager + fallback.
+  apt-get install -y --no-install-recommends \
+    waydroid lxc python3 dbus dbus-x11 weston seatd iptables socat \
+    sway wayvnc xwayland 2>&1 | tail -1
+  command -v waydroid >/dev/null && command -v sway >/dev/null && command -v wayvnc >/dev/null
 ' || fail waydroid-install
 
 echo "PROGRESS 65 Downloading the Android image (~1 GB, this takes a while)"

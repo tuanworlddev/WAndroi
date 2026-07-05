@@ -6,6 +6,7 @@ import { adb, errorMessage, notify } from "../api";
 import { Package, RefreshCw } from "lucide-react";
 import { Card, Button, EmptyState, Spinner } from "../components/ui";
 import InstanceSelector from "../components/InstanceSelector";
+import { useApp } from "../store";
 
 function AppRow({
   app,
@@ -76,6 +77,11 @@ export default function Apps() {
   const [loading, setLoading] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  // Lightweight (microVM/Waydroid) devices ship no Google Play / GApps, so the
+  // Play Store isn't installed — apps are sideloaded as APKs instead.
+  const instances = useApp((s) => s.instances);
+  const isMicrovm =
+    instances.find((i) => i.id === instanceId)?.engine_type === "microvm";
 
   const refresh = useCallback(async () => {
     if (!instanceId) {
@@ -168,29 +174,33 @@ export default function Apps() {
         </Card>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4">
-            <Card>
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="text-sm font-medium">Google Play Store</div>
-                  <div className="text-xs text-gray-400">
-                    Sign in with your Google account on the device screen
-                    (Display tab)
+          <div
+            className={`grid gap-4 ${isMicrovm ? "grid-cols-1" : "grid-cols-2"}`}
+          >
+            {!isMicrovm && (
+              <Card>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="text-sm font-medium">Google Play Store</div>
+                    <div className="text-xs text-gray-400">
+                      Sign in with your Google account on the device screen
+                      (Display tab)
+                    </div>
                   </div>
+                  <Button
+                    variant="primary"
+                    onClick={() =>
+                      adb
+                        .openPlayStore(instanceId)
+                        .then(() => notify("success", "Play Store opened"))
+                        .catch((e) => notify("error", errorMessage(e)))
+                    }
+                  >
+                    Open Play Store
+                  </Button>
                 </div>
-                <Button
-                  variant="primary"
-                  onClick={() =>
-                    adb
-                      .openPlayStore(instanceId)
-                      .then(() => notify("success", "Play Store opened"))
-                      .catch((e) => notify("error", errorMessage(e)))
-                  }
-                >
-                  Open Play Store
-                </Button>
-              </div>
-            </Card>
+              </Card>
+            )}
             <Card>
               <div
                 className={`flex items-center justify-between rounded-lg border-2 border-dashed p-2 transition-colors ${
@@ -212,6 +222,15 @@ export default function Apps() {
             </Card>
           </div>
 
+          {isMicrovm && (
+            <p className="px-1 text-xs text-gray-400">
+              Lightweight devices run Waydroid without Google Play / GApps, so
+              there's no Play Store — install apps by sideloading an APK
+              (download one in the device's browser on the Display tab, or drop
+              a .apk here).
+            </p>
+          )}
+
           <Card
             title={`Installed apps${apps ? ` (${apps.length})` : ""}`}
             actions={
@@ -228,7 +247,11 @@ export default function Apps() {
               <EmptyState
                 icon={<Package />}
                 title="No user apps installed"
-                hint="Install an APK or get apps from the Play Store."
+                hint={
+                  isMicrovm
+                    ? "Sideload an APK — drop a .apk here or download one in the browser."
+                    : "Install an APK or get apps from the Play Store."
+                }
               />
             ) : (
               <ul className="divide-y divide-gray-100 dark:divide-gray-800">

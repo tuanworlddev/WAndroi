@@ -105,6 +105,8 @@ export default function EmbeddedDisplay({
   const frameTimesRef = useRef<number[]>([]);
   const pointerDownRef = useRef(false);
   const lastMoveSentRef = useRef(0);
+  const downPosRef = useRef<{ x: number; y: number } | null>(null);
+  const draggingRef = useRef(false);
 
   const drawFrame = useCallback((frame: VideoFrame) => {
     const canvas = canvasRef.current;
@@ -142,9 +144,46 @@ export default function EmbeddedDisplay({
         setVideoSize({ w, h });
         break;
       }
+      case "jpeg": {
+        // microVM (Waydroid) devices stream JPEG frames from the guest wayvnc
+        // (no H.264 encoder), decoded straight to the canvas — no WebCodecs.
+        const blob = new Blob([packet.payload], { type: "image/jpeg" });
+        createImageBitmap(blob)
+          .then((bmp) => {
+            const canvas = canvasRef.current;
+            if (!canvas) {
+              bmp.close();
+              return;
+            }
+            if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+              canvas.width = bmp.width;
+              canvas.height = bmp.height;
+            }
+            canvas.getContext("2d")?.drawImage(bmp, 0, 0);
+            bmp.close();
+            const now = performance.now();
+            const times = frameTimesRef.current;
+            times.push(now);
+            while (times.length > 0 && times[0] < now - 2000) times.shift();
+            setFps(Math.round(times.length / 2));
+            setState((s) =>
+              s.phase === "streaming" ? s : { phase: "streaming" },
+            );
+          })
+          .catch(() => {});
+        break;
+      }
       case "config": {
         configRef.current = packet.payload.slice();
         const decoder = decoderRef.current;
+        if (!decoder) {
+          setState({
+            phase: "error",
+            detail:
+              "WebCodecs is not available in this WebView (macOS 13.3+ required)",
+          });
+          return;
+        }
         if (decoder && !configuredRef.current) {
           decoder.configure({
             codec: codecFromSps(packet.payload),
@@ -192,20 +231,17 @@ export default function EmbeddedDisplay({
     }
   }, []);
 
-  // Stream + decoder lifecycle.
+  // Stream + decoder lifecycle. The H.264 decoder is created only when WebCodecs
+  // is available; microVM devices stream JPEG frames and need no decoder, so the
+  // stream always starts and only H.264 (QEMU) devices surface a WebCodecs error.
   useEffect(() => {
-    if (typeof VideoDecoder === "undefined") {
-      setState({
-        phase: "error",
-        detail:
-          "WebCodecs is not available in this WebView (macOS 13.3+ required)",
+    let decoder: VideoDecoder | null = null;
+    if (typeof VideoDecoder !== "undefined") {
+      decoder = new VideoDecoder({
+        output: drawFrame,
+        error: (e) => setState({ phase: "error", detail: e.message }),
       });
-      return;
     }
-    const decoder = new VideoDecoder({
-      output: drawFrame,
-      error: (e) => setState({ phase: "error", detail: e.message }),
-    });
     decoderRef.current = decoder;
     configuredRef.current = false;
 
@@ -221,7 +257,7 @@ export default function EmbeddedDisplay({
     return () => {
       unmounted = true;
       stopScreenStream(instanceId, scid).catch(() => {});
-      if (decoder.state !== "closed") decoder.close();
+      if (decoder && decoder.state !== "closed") decoder.close();
       decoderRef.current = null;
     };
   }, [instanceId, drawFrame, handlePacket, compact]);
@@ -244,20 +280,35 @@ export default function EmbeddedDisplay({
     if (!p) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     pointerDownRef.current = true;
+    downPosRef.current = p;
+    draggingRef.current = false;
     sendTouch(instanceId, p.x, p.y, "down").catch(() => {});
   };
   const onPointerMove = (e: React.PointerEvent) => {
     if (!pointerDownRef.current) return;
+    const p = videoCoords(e);
+    if (!p) return;
+    // Dead-zone: don't emit moves until the pointer has clearly left the press
+    // point, so a click with a few px of jitter stays a tap and never registers
+    // as a swipe (which near the top edge would yank down the notification shade).
+    const d = downPosRef.current;
+    if (!draggingRef.current && d) {
+      if (Math.hypot(p.x - d.x, p.y - d.y) < 8) return;
+      draggingRef.current = true;
+    }
     const now = performance.now();
     if (now - lastMoveSentRef.current < 12) return; // ~80 Hz cap
     lastMoveSentRef.current = now;
-    const p = videoCoords(e);
-    if (p) sendTouch(instanceId, p.x, p.y, "move").catch(() => {});
+    sendTouch(instanceId, p.x, p.y, "move").catch(() => {});
   };
-  const onPointerUp = (e: React.PointerEvent) => {
+  // Always release the touch when the press ends for ANY reason (up, cancel, or
+  // lost capture). A dropped "up" would leave the button stuck down, so the next
+  // pointer motion drags — near the top edge that yanks the notification shade.
+  const releasePointer = (e: React.PointerEvent) => {
     if (!pointerDownRef.current) return;
     pointerDownRef.current = false;
-    const p = videoCoords(e);
+    draggingRef.current = false;
+    const p = videoCoords(e) ?? downPosRef.current;
     if (p) sendTouch(instanceId, p.x, p.y, "up").catch(() => {});
   };
 
@@ -367,8 +418,9 @@ export default function EmbeddedDisplay({
           tabIndex={0}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
+          onPointerUp={releasePointer}
+          onPointerCancel={releasePointer}
+          onLostPointerCapture={releasePointer}
           onKeyDown={onKeyDown}
           className="max-h-full max-w-full cursor-crosshair rounded-lg outline-none focus:ring-2 focus:ring-emerald-500"
           style={{

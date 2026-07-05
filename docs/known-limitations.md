@@ -24,17 +24,15 @@ emulator). Current limitations:
   `resources/vz/build-kernel-android.sh`. If it's absent, the lightweight
   option is disabled in the UI.
 - **adb bridge robustness.** The host reaches Android via a `socat` TCP
-  proxy in the VM (VM `:5555` → the Waydroid LXC netns). It doesn't hold up
-  under concurrent load — streaming several microVMs' screens at once (or
-  many rapid adb commands) can wedge it and hang `adb`. The app auto-
-  reconnects (`adb disconnect`+`connect`) when a device reads offline. (A
-  more robust bridge is a future improvement.)
-- **Embedded Display is one-at-a-time for microVM.** Because of the bridge
-  above, the Display grid does NOT live-stream lightweight devices — it
-  shows a "tap to view live" placeholder and streams a single microVM on
-  demand (solo). QEMU emulators still grid-stream all at once. Even solo,
-  scrcpy screen capture on Waydroid (software GPU, no hardware video
-  encoder) can be unreliable.
+  proxy in the VM (VM `:5555` → the Waydroid LXC netns). Many rapid adb
+  commands can still wedge it and hang `adb`. The app auto-reconnects
+  (`adb disconnect`+`connect`) when a device reads offline. (A more robust
+  bridge is a future improvement.)
+- **Embedded Display streams through VNC/JPEG for microVM.** Lightweight
+  devices can live-stream in the Display grid, but they use in-guest VNC
+  frames re-encoded as JPEG rather than scrcpy/H.264. Expect higher CPU use
+  and lower throughput than QEMU grid streams, especially with several
+  microVMs visible at once.
 - **No audio.** A placeholder PulseAudio socket satisfies the container;
   audio is not wired through.
 

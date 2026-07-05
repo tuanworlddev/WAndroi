@@ -37,6 +37,10 @@ import ProxyEditor from "../components/ProxyEditor";
 import ConfirmModal from "../components/ConfirmModal";
 import ScreenTools from "../components/ScreenTools";
 
+function reservedRamEstimateMb(inst: Instance) {
+  return inst.ram_mb + (inst.engine_type === "microvm" ? 256 : 1024);
+}
+
 function InstanceRow({
   inst,
   checked,
@@ -71,7 +75,7 @@ function InstanceRow({
     act(async () => {
       // Resource guardrail: warn when RAM is likely to be exhausted.
       const res = await getHostResources();
-      const projected = res.reserved_ram_mb + inst.ram_mb + 1024;
+      const projected = res.reserved_ram_mb + reservedRamEstimateMb(inst);
       if (projected > res.total_ram_mb * 0.7) {
         const ok = window.confirm(
           `Starting "${inst.name}" would reserve about ${Math.round(projected / 1024)} GB of your ${Math.round(res.total_ram_mb / 1024)} GB RAM across ${res.running_instances + 1} instance(s). The system may become slow. Start anyway?`,
@@ -392,7 +396,7 @@ export default function Instances() {
   const { instances, sdkStatus } = useApp();
   const [showCreate, setShowCreate] = useState(false);
   const [showLightweight, setShowLightweight] = useState(false);
-  const [showDeleteAll, setShowDeleteAll] = useState(false);
+  const [showDeleteSelected, setShowDeleteSelected] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
   const [storage, setStorage] = useState<StorageStats | null>(null);
@@ -417,9 +421,11 @@ export default function Instances() {
     (i) => i.status === "running" || i.status === "booting",
   ).length;
 
-  const deleteAll = async () => {
+  const deleteSelected = async () => {
+    const targets = selectedInstances;
+    if (targets.length === 0) return;
     setBulkBusy(true);
-    for (const inst of instances) {
+    for (const inst of targets) {
       try {
         await deleteDevice(inst.id, true);
       } catch (e) {
@@ -428,8 +434,8 @@ export default function Instances() {
     }
     setBulkBusy(false);
     setSelected(new Set());
-    setShowDeleteAll(false);
-    notify("success", "Deleted all devices");
+    setShowDeleteSelected(false);
+    notify("success", `Deleted ${targets.length} selected device(s)`);
   };
 
   const toggle = (id: string) =>
@@ -451,7 +457,10 @@ export default function Instances() {
     // One combined resource check for the whole batch.
     try {
       const res = await getHostResources();
-      const extra = targets.reduce((sum, i) => sum + i.ram_mb + 1024, 0);
+      const extra = targets.reduce(
+        (sum, i) => sum + reservedRamEstimateMb(i),
+        0,
+      );
       if (res.reserved_ram_mb + extra > res.total_ram_mb * 0.7) {
         const ok = window.confirm(
           `Starting ${targets.length} device(s) would reserve about ${Math.round((res.reserved_ram_mb + extra) / 1024)} GB of your ${Math.round(res.total_ram_mb / 1024)} GB RAM. The system may become slow. Start anyway?`,
@@ -533,12 +542,12 @@ export default function Instances() {
           {selected.size > 0 && (
             <Button
               variant="danger"
-              onClick={() => setShowDeleteAll(true)}
+              onClick={() => setShowDeleteSelected(true)}
               disabled={bulkBusy}
-              title="Delete every device"
+              title="Delete selected devices"
             >
               <span className="flex items-center gap-1.5">
-                <Trash2 className="size-3.5" /> Delete all
+                <Trash2 className="size-3.5" /> Delete selected
               </span>
             </Button>
           )}
@@ -612,20 +621,21 @@ export default function Instances() {
       {showLightweight && (
         <LightweightModal onClose={() => setShowLightweight(false)} />
       )}
-      {showDeleteAll && (
+      {showDeleteSelected && (
         <ConfirmModal
-          title="Delete all devices?"
+          title="Delete selected devices?"
           danger
-          confirmLabel={`Delete all (${instances.length})`}
+          confirmLabel={`Delete selected (${selectedInstances.length})`}
           busy={bulkBusy}
           message={
             <>
-              This permanently deletes <b>all {instances.length}</b> devices and
-              their files (AVDs / microVM rootfs). This can't be undone.
+              This permanently deletes <b>{selectedInstances.length}</b>{" "}
+              selected device(s) and their files (AVDs / microVM rootfs). This
+              can't be undone.
             </>
           }
-          onConfirm={deleteAll}
-          onClose={() => setShowDeleteAll(false)}
+          onConfirm={deleteSelected}
+          onClose={() => setShowDeleteSelected(false)}
         />
       )}
     </div>

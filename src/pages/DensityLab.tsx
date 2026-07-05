@@ -192,7 +192,9 @@ export default function DensityLab() {
           <div className="flex items-center gap-2">
             <Smartphone className="h-4 w-4 text-emerald-600" />
             <div>
-              <div className="text-sm font-medium">Real Android in a microVM</div>
+              <div className="text-sm font-medium">
+                Real Android in a microVM
+              </div>
               <div className="text-xs text-gray-500">
                 Boots Android 13 (Waydroid) on the bundled binder kernel and
                 attaches adb-over-TCP — the VM's Android then appears as an

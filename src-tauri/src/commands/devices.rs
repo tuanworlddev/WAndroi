@@ -9,10 +9,18 @@ use crate::core::emulator_manager::{self, Health, StartOptions};
 use crate::core::error::{Error, Result};
 use crate::core::images::{self, CatalogImage};
 use crate::core::sdk_internal;
+use crate::core::{sync_manager, vnc_video};
 
 /// Notify the frontend that the instance list changed; it re-fetches.
 fn emit_changed(app: &AppHandle) {
     let _ = app.emit("instances-changed", ());
+}
+
+fn forget_sync_references(state: &AppState, instance_id: &str) -> Result<()> {
+    let groups = state.db.forget_instance_from_sync_groups(instance_id)?;
+    sync_manager::replace_groups(groups);
+    sync_manager::forget_instance(instance_id);
+    Ok(())
 }
 
 #[derive(Clone, Serialize)]
@@ -187,9 +195,33 @@ pub async fn start_instance(app: AppHandle, id: String) -> Result<Instance> {
             let id2 = id.clone();
             let vm_id = inst.avd_name.clone();
             let mem_mb = inst.ram_mb.max(1536) as u64;
+            let boot_updated_at = booting.updated_at.clone();
             std::thread::spawn(move || {
                 let state = app2.state::<AppState>();
-                let update = match container_android::start(&vm_id, mem_mb) {
+                let result = container_android::start(&vm_id, mem_mb);
+                let should_finish = state
+                    .db
+                    .get_instance(&id2)
+                    .map(|current| {
+                        current.status == "booting" && current.updated_at == boot_updated_at
+                    })
+                    .unwrap_or(false);
+                if !should_finish {
+                    if state
+                        .db
+                        .get_instance(&id2)
+                        .map(|current| current.status == "stopped")
+                        .unwrap_or(false)
+                    {
+                        container_android::stop(&vm_id);
+                    }
+                    log::debug!(
+                        target: "microvm",
+                        "skipping stale boot update for instance {id2}"
+                    );
+                    return;
+                }
+                let update = match result {
                     Ok(vm) => {
                         // Reapply the stored proxy now that adb is up.
                         if let Some(ep) = &vm.adb_endpoint {
@@ -263,6 +295,8 @@ pub async fn start_instance(app: AppHandle, id: String) -> Result<Instance> {
         // Background boot watcher: flips status to running/error when done.
         let app2 = app.clone();
         let id2 = id.clone();
+        let boot_serial = serial.clone();
+        let boot_pid = pid as i64;
         std::thread::spawn(move || {
             let state = app2.state::<AppState>();
             let result = state
@@ -275,6 +309,22 @@ pub async fn start_instance(app: AppHandle, id: String) -> Result<Instance> {
                 Ok(()) => "running",
                 Err(_) => "error",
             };
+            let should_finish = state
+                .db
+                .get_instance(&id2)
+                .map(|current| {
+                    current.status == "booting"
+                        && current.adb_serial.as_deref() == Some(boot_serial.as_str())
+                        && current.emulator_pid == Some(boot_pid)
+                })
+                .unwrap_or(false);
+            if !should_finish {
+                log::debug!(
+                    target: "emulator",
+                    "skipping stale boot update for instance {id2}"
+                );
+                return;
+            }
             // Reapply the stored proxy once booted.
             if result.is_ok() {
                 let proxy = state
@@ -311,6 +361,7 @@ pub async fn stop_instance(app: AppHandle, id: String) -> Result<Instance> {
         // microVM instances: power off the VZ VM + disconnect adb.
         if inst.engine_type == "microvm" {
             container_android::stop(&inst.avd_name);
+            vnc_video::stop_stream(&id);
             let updated = state.db.update_instance(
                 &id,
                 &InstanceUpdate {
@@ -368,6 +419,21 @@ pub async fn force_stop_instance(app: AppHandle, id: String) -> Result<Instance>
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let inst = state.db.get_instance(&id)?;
+        if inst.engine_type == "microvm" {
+            container_android::stop(&inst.avd_name);
+            vnc_video::stop_stream(&id);
+            let updated = state.db.update_instance(
+                &id,
+                &InstanceUpdate {
+                    status: Some("stopped".into()),
+                    adb_serial: Some(None),
+                    emulator_pid: Some(None),
+                    ..Default::default()
+                },
+            )?;
+            emit_changed(&app);
+            return Ok(updated);
+        }
         if let Some(pid) = inst.emulator_pid {
             if emulator_manager::process_alive(pid as u32) {
                 emulator_manager::force_kill(pid as u32)?;
@@ -397,6 +463,7 @@ pub async fn stop_all_instances(app: AppHandle) -> Result<()> {
             if inst.status == "running" || inst.status == "booting" {
                 if inst.engine_type == "microvm" {
                     container_android::stop(&inst.avd_name);
+                    vnc_video::stop_stream(&inst.id);
                 } else if let Some(serial) = &inst.adb_serial {
                     let _ = state.adb()?.emu_kill(serial);
                 }
@@ -522,12 +589,13 @@ pub async fn delete_device(app: AppHandle, id: String, delete_avd: bool) -> Resu
         // microVM instances: power off + remove the cloned rootfs directory.
         if inst.engine_type == "microvm" {
             container_android::stop(&inst.avd_name);
+            vnc_video::stop_stream(&id);
             if delete_avd {
                 let dir = crate::core::microvm::microvm_dir().join(&inst.avd_name);
                 let _ = std::fs::remove_dir_all(&dir);
             }
             state.db.delete_instance(&id)?;
-            crate::core::sync_manager::forget_instance(&id);
+            forget_sync_references(&state, &id)?;
             emit_changed(&app);
             return Ok(());
         }
@@ -547,7 +615,7 @@ pub async fn delete_device(app: AppHandle, id: String, delete_avd: bool) -> Resu
             avd::delete_avd(&inst.avd_name)?;
         }
         state.db.delete_instance(&id)?;
-        crate::core::sync_manager::forget_instance(&id);
+        forget_sync_references(&state, &id)?;
         emit_changed(&app);
         Ok(())
     })
@@ -848,8 +916,25 @@ pub fn get_host_resources(state: tauri::State<'_, AppState>) -> Result<HostResou
         .iter()
         .filter(|i| i.status == "running" || i.status == "booting")
         .collect();
-    // Each instance ≈ configured RAM + ~1 GB QEMU/gfxstream overhead.
-    let reserved: u64 = running.iter().map(|i| i.ram_mb as u64 + 1024).sum();
+    // Estimate reserved host RAM per running instance. The two engines have
+    // very different memory models:
+    //   - QEMU: the guest RAM lives on the host PLUS ~1 GB of gfxstream/host-GPU
+    //     overhead on top of the configured RAM.
+    //   - microVM (Waydroid in VZ): the guest kernel, Android, and the sway/wayvnc
+    //     compositor all run INSIDE the VZ allocation, so the guest never exceeds
+    //     its configured RAM — only ~256 MB of host-side VZ/process overhead.
+    // Adding QEMU's 1 GB to a microVM over-reported it (a 4 GB device showed 5 GB).
+    let reserved: u64 = running
+        .iter()
+        .map(|i| {
+            let overhead = if i.engine_type == "microvm" {
+                256
+            } else {
+                1024
+            };
+            i.ram_mb as u64 + overhead
+        })
+        .sum();
     Ok(HostResources {
         total_ram_mb,
         cpu_cores,

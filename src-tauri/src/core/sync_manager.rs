@@ -11,9 +11,11 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
+#[cfg(not(test))]
 use super::paths;
 
 /// A raw input event captured from the master. Touch gestures are synthesized
@@ -61,6 +63,22 @@ fn state() -> &'static Mutex<State> {
     })
 }
 
+#[derive(Clone)]
+struct DispatchJob {
+    shell_argv: Vec<String>,
+    delay_range: Option<(f64, f64)>,
+}
+
+const QUEUE_CAPACITY: usize = 256;
+
+fn workers() -> &'static Mutex<HashMap<String, SyncSender<DispatchJob>>> {
+    static W: OnceLock<Mutex<HashMap<String, SyncSender<DispatchJob>>>> = OnceLock::new();
+    W.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[cfg(test)]
+static TEST_RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// A tap that doesn't move more than this many pixels is a tap, not a swipe.
 const TAP_SLOP: f64 = 24.0;
 
@@ -80,6 +98,22 @@ pub fn create_group(master_id: &str, slave_ids: Vec<String>) -> SyncGroup {
         .groups
         .insert(group.id.clone(), group.clone());
     group
+}
+
+pub fn replace_groups(groups: Vec<SyncGroup>) {
+    let mut s = state().lock().unwrap();
+    s.groups = groups
+        .into_iter()
+        .map(|group| (group.id.clone(), group))
+        .collect();
+}
+
+pub fn upsert_group(group: SyncGroup) {
+    state()
+        .lock()
+        .unwrap()
+        .groups
+        .insert(group.id.clone(), group);
 }
 
 pub fn set_active(group_id: &str, active: bool) -> Option<SyncGroup> {
@@ -237,10 +271,11 @@ pub fn replay_swipe<F>(
 
 /// Per-group dispatch plan: the built `adb` argvs for each slave + the group's
 /// delay range.
-type DispatchPlan = Vec<(Vec<Vec<String>>, Option<(f64, f64)>)>;
+type DispatchPlan = Vec<(String, Option<(f64, f64)>)>;
 
-/// Fan `argv` out to every slave of `instance_id`'s active groups, each on its
-/// own thread with an optional random delay.
+/// Fan `argv` out to every slave of `instance_id`'s active groups. Dispatch is
+/// queued per adb serial so each slave preserves event order without spawning an
+/// unbounded thread per input.
 fn dispatch_argv<F>(instance_id: &str, argv: &[String], resolve: F)
 where
     F: Fn(&str) -> Option<String>,
@@ -250,38 +285,84 @@ where
         s.groups
             .values()
             .filter(|g| g.active && g.master_id == instance_id)
-            .map(|g| {
-                let serials: Vec<String> =
-                    g.slave_ids.iter().filter_map(|id| resolve(id)).collect();
-                (serials_argv(&serials, argv), g.delay_range)
+            .flat_map(|g| {
+                g.slave_ids
+                    .iter()
+                    .filter_map(|id| resolve(id).map(|serial| (serial, g.delay_range)))
+                    .collect::<Vec<_>>()
             })
             .collect()
     };
-    for (dispatches, delay) in targets {
-        for serial_argv in dispatches {
-            std::thread::spawn(move || {
-                if let Some((lo, hi)) = delay {
+    for (serial, delay_range) in targets {
+        enqueue_job(
+            &serial,
+            DispatchJob {
+                shell_argv: argv.to_vec(),
+                delay_range,
+            },
+        );
+    }
+}
+
+fn enqueue_job(serial: &str, job: DispatchJob) -> bool {
+    let sender = {
+        let mut w = workers().lock().unwrap();
+        if let Some(sender) = w.get(serial) {
+            sender.clone()
+        } else {
+            let (tx, rx) = sync_channel(QUEUE_CAPACITY);
+            match spawn_worker(serial.to_string(), rx) {
+                Ok(()) => {
+                    w.insert(serial.to_string(), tx.clone());
+                    tx
+                }
+                Err(e) => {
+                    log::warn!(target: "sync", "failed to start sync worker for {serial}: {e}");
+                    return false;
+                }
+            }
+        }
+    };
+    try_send_job(&sender, serial, job)
+}
+
+fn spawn_worker(serial: String, rx: Receiver<DispatchJob>) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name(format!("sync-{serial}"))
+        .spawn(move || {
+            for job in rx {
+                if let Some((lo, hi)) = job.delay_range {
                     let d = random_delay(lo, hi);
                     if d > 0.0 {
                         std::thread::sleep(std::time::Duration::from_secs_f64(d));
                     }
                 }
-                run_adb(&serial_argv);
-            });
-        }
-    }
+                run_adb(&serial, &job.shell_argv);
+            }
+        })
+        .map(|_| ())
 }
 
-/// Pair each serial with the argv (serial first) for `adb -s <serial> shell …`.
-fn serials_argv(serials: &[String], argv: &[String]) -> Vec<Vec<String>> {
-    serials
-        .iter()
-        .map(|serial| {
-            let mut a = vec!["-s".to_string(), serial.clone(), "shell".to_string()];
-            a.extend(argv.iter().cloned());
-            a
-        })
-        .collect()
+fn try_send_job(sender: &SyncSender<DispatchJob>, serial: &str, job: DispatchJob) -> bool {
+    match sender.try_send(job) {
+        Ok(()) => true,
+        Err(TrySendError::Full(job)) => {
+            log::warn!(
+                target: "sync",
+                "sync queue full for {serial}; dropping {}",
+                command_summary(&job.shell_argv)
+            );
+            false
+        }
+        Err(TrySendError::Disconnected(job)) => {
+            log::warn!(
+                target: "sync",
+                "sync queue disconnected for {serial}; dropping {}",
+                command_summary(&job.shell_argv)
+            );
+            false
+        }
+    }
 }
 
 fn random_delay(lo: f64, hi: f64) -> f64 {
@@ -293,21 +374,60 @@ fn random_delay(lo: f64, hi: f64) -> f64 {
     }
 }
 
-fn run_adb(argv: &[String]) {
+fn adb_args(serial: &str, shell_argv: &[String]) -> Vec<String> {
+    let mut argv = vec!["-s".to_string(), serial.to_string(), "shell".to_string()];
+    argv.extend(shell_argv.iter().cloned());
+    argv
+}
+
+fn command_summary(shell_argv: &[String]) -> String {
+    let mut summary = shell_argv.join(" ");
+    if summary.len() > 160 {
+        summary.truncate(157);
+        summary.push_str("...");
+    }
+    summary
+}
+
+#[cfg(not(test))]
+fn run_adb(serial: &str, shell_argv: &[String]) {
     let adb = paths::adb_bin();
-    let _ = std::process::Command::new(adb)
-        .args(argv)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    let args = adb_args(serial, shell_argv);
+    match std::process::Command::new(adb).args(&args).output() {
+        Ok(output) if output.status.success() => {}
+        Ok(output) => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            log::warn!(
+                target: "sync",
+                "adb replay failed for {serial}: {} (status: {}, stderr: {})",
+                command_summary(shell_argv),
+                output.status,
+                stderr.trim()
+            );
+        }
+        Err(e) => {
+            log::warn!(
+                target: "sync",
+                "adb replay failed for {serial}: {} ({e})",
+                command_summary(shell_argv)
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+fn run_adb(_serial: &str, _shell_argv: &[String]) {
+    TEST_RUNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// Drop any groups referencing a deleted/stopped instance as master or slave.
 pub fn forget_instance(instance_id: &str) {
     let mut s = state().lock().unwrap();
-    s.groups.retain(|_, g| {
-        g.master_id != instance_id && !g.slave_ids.contains(&instance_id.to_string())
-    });
+    s.groups.retain(|_, g| g.master_id != instance_id);
+    for group in s.groups.values_mut() {
+        group.slave_ids.retain(|id| id != instance_id);
+    }
+    s.groups.retain(|_, g| !g.slave_ids.is_empty());
     s.gestures.remove(instance_id);
 }
 
@@ -319,6 +439,10 @@ mod tests {
     // their own entries (never on global emptiness/counts) to stay parallel-safe.
     fn find(id: &str) -> Option<SyncGroup> {
         list_groups().into_iter().find(|g| g.id == id)
+    }
+
+    fn worker_count_for(serial: &str) -> usize {
+        usize::from(workers().lock().unwrap().contains_key(serial))
     }
 
     #[test]
@@ -423,11 +547,11 @@ mod tests {
     }
 
     #[test]
-    fn serials_argv_builds_adb_shell_args() {
+    fn adb_args_builds_adb_shell_args() {
         let argv = vec!["input".into(), "tap".into(), "1".into(), "2".into()];
-        let out = serials_argv(&["emulator-5554".into()], &argv);
+        let out = adb_args("emulator-5554", &argv);
         assert_eq!(
-            out[0],
+            out,
             vec!["-s", "emulator-5554", "shell", "input", "tap", "1", "2"]
         );
     }
@@ -449,6 +573,51 @@ mod tests {
         );
         assert!(find(&g.id).is_some());
         forget_instance("forget-s1");
+        assert_eq!(find(&g.id).unwrap().slave_ids, vec!["forget-s2"]);
+        forget_instance("forget-s2");
         assert!(find(&g.id).is_none());
+    }
+
+    #[test]
+    fn bounded_queue_drops_newest_when_full() {
+        let (tx, _rx) = sync_channel(1);
+        assert!(try_send_job(
+            &tx,
+            "queue-full-serial",
+            DispatchJob {
+                shell_argv: vec!["input".into(), "tap".into(), "1".into(), "2".into()],
+                delay_range: None,
+            },
+        ));
+        assert!(!try_send_job(
+            &tx,
+            "queue-full-serial",
+            DispatchJob {
+                shell_argv: vec!["input".into(), "tap".into(), "3".into(), "4".into()],
+                delay_range: None,
+            },
+        ));
+    }
+
+    #[test]
+    fn dispatch_reuses_one_worker_per_serial() {
+        let master = format!("worker-master-{}", uuid::Uuid::new_v4());
+        let slave = format!("worker-slave-{}", uuid::Uuid::new_v4());
+        let serial = format!("worker-serial-{}", uuid::Uuid::new_v4());
+        let g = create_group(&master, vec![slave.clone()]);
+        set_active(&g.id, true);
+
+        for n in 0..12 {
+            route_input(
+                &master,
+                &InputEvent::TextInput {
+                    text: format!("text-{n}"),
+                },
+                |id| (id == slave).then(|| serial.clone()),
+            );
+        }
+
+        assert_eq!(worker_count_for(&serial), 1);
+        remove_group(&g.id);
     }
 }

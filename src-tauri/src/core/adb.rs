@@ -264,6 +264,16 @@ impl Adb {
         )
         .map(|_| ())
     }
+
+    /// Inject a single touchscreen MotionEvent. Successive DOWN → MOVE… → UP
+    /// invocations chain into one continuous live gesture (verified on Android 13
+    /// / Waydroid: a DOWN+MOVEs+UP scrolls a list and even keeps fling momentum),
+    /// so this is how the microVM streams real-time touch — see stream.rs.
+    /// `action` is one of DOWN | MOVE | UP | CANCEL.
+    pub fn input_motionevent(&self, serial: &str, action: &str, x: i32, y: i32) -> Result<()> {
+        self.shell(serial, &format!("input motionevent {action} {x} {y}"))
+            .map(|_| ())
+    }
 }
 
 /// Single-quote a string for `adb shell` (which concatenates args into a
