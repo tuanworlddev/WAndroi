@@ -228,7 +228,7 @@ export const setInstanceProxy = (
 export const getInstanceProxy = (instanceId: string) =>
   invoke<ProxyConfig | null>("get_instance_proxy", { instanceId });
 
-// ---- Embedded display / scrcpy streaming (V1.1) ----
+// ---- Embedded display (VNC→JPEG streaming) ----
 
 export interface StreamStats {
   running: boolean;
@@ -285,7 +285,7 @@ export const stopScreenStream = (instanceId: string, scid?: string) =>
 export const getStreamStatus = (instanceId: string) =>
   invoke<StreamStats | null>("get_stream_status", { instanceId });
 
-// Low-latency input (scrcpy control when streaming, adb fallback otherwise).
+// Live touch/key input over adb (motionevent / keysym via VNC).
 export const sendTouch = (
   instanceId: string,
   x: number,

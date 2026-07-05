@@ -51,13 +51,13 @@ A frozen base with children must never be written again. `clone_avd` now:
 
 Result (density example, live):
 
-| Metric | Old (full copy) | New (COW overlay) |
-|---|---|---|
-| Clone dir size | 1711 MB | **95 MB** |
-| Clone time | seconds (I/O bound) | **32–58 ms** |
-| Clone boots on shared base | — | **yes, 11 s** |
-| Writes isolated from source | — | **yes** |
-| Post-boot delta vs base | — | 131 MB vs 1624 MB base |
+| Metric                      | Old (full copy)     | New (COW overlay)      |
+| --------------------------- | ------------------- | ---------------------- |
+| Clone dir size              | 1711 MB             | **95 MB**              |
+| Clone time                  | seconds (I/O bound) | **32–58 ms**           |
+| Clone boots on shared base  | —                   | **yes, 11 s**          |
+| Writes isolated from source | —                   | **yes**                |
+| Post-boot delta vs base     | —                   | 131 MB vs 1624 MB base |
 
 Chain integrity is verified with `verify_chain` (magic + backing existence);
 `flatten` (`qemu-img convert`) detaches a clone when the base must be
@@ -66,13 +66,13 @@ deleted. Rollback on every failure path leaves the source AVD bootable
 
 ## RAM: measured, and why it's the ceiling
 
-| Config | Guest `hw.ramSize` | Host footprint |
-|---|---|---|
-| Default | 2048 MB | **4428 MB RSS** |
-| Reduced | 1024 MB | 4446 MB RSS |
-| + `-device virtio-balloon` | 1024 MB | 4366 MB RSS (no meaningful change) |
-| swiftshader (SW GPU) | 1024 MB | 4.5 G footprint |
-| Marginal 2nd instance | 1024 MB | **~2.6 GB additional** free RAM consumed |
+| Config                     | Guest `hw.ramSize` | Host footprint                           |
+| -------------------------- | ------------------ | ---------------------------------------- |
+| Default                    | 2048 MB            | **4428 MB RSS**                          |
+| Reduced                    | 1024 MB            | 4446 MB RSS                              |
+| + `-device virtio-balloon` | 1024 MB            | 4366 MB RSS (no meaningful change)       |
+| swiftshader (SW GPU)       | 1024 MB            | 4.5 G footprint                          |
+| Marginal 2nd instance      | 1024 MB            | **~2.6 GB additional** free RAM consumed |
 
 Findings:
 

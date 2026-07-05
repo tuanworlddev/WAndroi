@@ -3,11 +3,12 @@
 **Status:** production, WAndroid v0.4.0 · **Platform:** macOS Apple Silicon,
 macOS 14+ (developed/verified on macOS 26.5.1, Apple M5, 24 GB).
 
-This is the authoritative reference for how WAndroid's **Lightweight** engine
-runs real Android inside a macOS Virtualization.framework (VZ) Linux microVM.
-The **Standard** engine (QEMU Android Emulator) is unrelated and unaffected —
-see `FINAL_REPORT.md` / `spec.md` for it. Every number and behaviour below was
-measured live; the reproducible benchmarks live in
+This is the authoritative reference for how WAndroid runs real Android inside a
+macOS Virtualization.framework (VZ) Linux microVM. **As of v0.4.0 this is the
+only engine** — the former Standard engine (QEMU Android Emulator, with Google
+Play) was removed to cut the app from ~9.5 GB to ~130 MB; §2 records why scrcpy
+/ the emulator path did not fit. Every number and behaviour below was measured
+live; the reproducible benchmarks live in
 `docs/research/breakthrough-performance.md` and `src-tauri/examples/`.
 
 ---
@@ -130,12 +131,13 @@ MUST live in the helper — `VZVirtioSocketConnection`s only exist inside the
 VM-owning process. Falls back to `<vm_ip>:5555` TCP for kernels without vsock.
 
 Why VSOCK is the default (measured, D4):
+
 - **No NAT/DHCP dependency** — endpoints survive guest IP churn (observed live:
   a VM silently moved .135→.136 and orphaned every saved TCP endpoint).
 - `adb push` **4.2× faster** (427 vs 102 MB/s). Pull 1.1×. Shell-command
   latency is a tie (~8.5 ms — the floor is the adb client, not the transport).
 
-**adb-server self-heal:** macOS can deny a *long-lived* adb server's
+**adb-server self-heal:** macOS can deny a _long-lived_ adb server's
 local-network sockets ("No route to host") while a fresh server connects fine;
 `wait_adb_boot_completed` restarts the server once at half-timeout to recover.
 
@@ -148,7 +150,7 @@ local-network sockets ("No route to host") while a fresh server connects fine;
 - **Instance disks run `--disk-sync none`** (`VZDiskImageSynchronizationMode`):
   guest fsync no longer forces an APFS flush of the backing image →
   fsync-heavy Android I/O (SQLite everywhere) is **~15× faster**. Instances are
-  disposable APFS clones, so a *host* crash can lose recent writes — acceptable;
+  disposable APFS clones, so a _host_ crash can lose recent writes — acceptable;
   the base image is always provisioned with full sync.
 - Sequential I/O is NVMe-class (~3-4 GB/s) on virtio-blk regardless; it was
   never the bottleneck. virtio-fs (23× on fsync) is available in the kernel but
@@ -167,6 +169,7 @@ local-network sockets ("No route to host") while a fresh server connects fine;
   `<microvm>/<vm_id>/snapshot/`.
 
 **Hard requirements (each verified by forcing the failure):**
+
 - Restore needs the **identical** `VZGenericMachineIdentifier` **and** MAC —
   both persisted under `<vm_id>/vzstate/` by the helper's `--state-dir`; either
   mismatch fails restore with "invalid argument". **Consequence: one golden
@@ -207,14 +210,14 @@ state file ≈ resident pages (~0.5 GB for a 1.5 GB VM).
 A line-based UNIX socket (`--ctl <path>`; path kept short — AF_UNIX `sun_path`
 is 104 bytes). Commands reply `ok[ info]` / `err <msg>`:
 
-| Command | Effect |
-|---|---|
-| `status` | `ok state=<n>` (VZVirtualMachineState) |
-| `pause` / `resume` | idempotent VM pause/resume (macOS 14+ for pause) |
-| `save <path>` | write machine state (rest-of-line = path, spaces ok) |
-| `balloon <mb>` | set `targetVirtualMachineMemorySize` (researched; unused) |
-| `vsock-listen <tcp> <vsock>` | bridge `127.0.0.1:<tcp>` → guest vsock port |
-| `stop` | clean power-off |
+| Command                      | Effect                                                    |
+| ---------------------------- | --------------------------------------------------------- |
+| `status`                     | `ok state=<n>` (VZVirtualMachineState)                    |
+| `pause` / `resume`           | idempotent VM pause/resume (macOS 14+ for pause)          |
+| `save <path>`                | write machine state (rest-of-line = path, spaces ok)      |
+| `balloon <mb>`               | set `targetVirtualMachineMemorySize` (researched; unused) |
+| `vsock-listen <tcp> <vsock>` | bridge `127.0.0.1:<tcp>` → guest vsock port               |
+| `stop`                       | clean power-off                                           |
 
 Launch flags (backward-compatible with the original 5/6 positional args):
 `--ctl`, `--state-dir`, `--restore <state>`, `--share tag=dir` (virtio-fs),
@@ -234,19 +237,19 @@ Launch flags (backward-compatible with the original 5/6 positional args):
 
 ## 12. Key source map
 
-| Concern | File |
-|---|---|
-| VM lifecycle, registry, restore | `src-tauri/src/core/microvm.rs` |
-| Android boot, adb attach, perf | `src-tauri/src/core/container_android.rs` |
-| Snapshots | `src-tauri/src/core/snapshot_manager.rs`, `core/fast_boot.rs` |
-| APFS COW clone | `src-tauri/src/core/apfs_vm_clone.rs` |
-| Display (RFB→JPEG) | `src-tauri/src/core/vnc_video.rs` |
-| adb over vsock | `src-tauri/src/core/vsock_adb_proxy.rs` |
-| Stream + live input | `src-tauri/src/commands/stream.rs` |
-| Snapshot / device commands | `src-tauri/src/commands/{snapshot,devices}.rs` |
-| VZ helper (ObjC) | `src-tauri/resources/vz/wandroid-vz.m` |
-| Guest boot script | `src-tauri/resources/vz/android-start.sh` |
-| Kernel build | `src-tauri/resources/vz/build-kernel-android.sh` |
-| Benchmarks | `src-tauri/examples/{fast_boot,apfs_clone,vsock_adb,virtiofs_bench,balloon_bench,farm_test,snapshot_e2e}.rs` |
-| Research + numbers | `docs/research/breakthrough-performance.md` |
-| Limitations | `docs/known-limitations.md` |
+| Concern                         | File                                                                                                         |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| VM lifecycle, registry, restore | `src-tauri/src/core/microvm.rs`                                                                              |
+| Android boot, adb attach, perf  | `src-tauri/src/core/container_android.rs`                                                                    |
+| Snapshots                       | `src-tauri/src/core/snapshot_manager.rs`, `core/fast_boot.rs`                                                |
+| APFS COW clone                  | `src-tauri/src/core/apfs_vm_clone.rs`                                                                        |
+| Display (RFB→JPEG)              | `src-tauri/src/core/vnc_video.rs`                                                                            |
+| adb over vsock                  | `src-tauri/src/core/vsock_adb_proxy.rs`                                                                      |
+| Stream + live input             | `src-tauri/src/commands/stream.rs`                                                                           |
+| Snapshot / device commands      | `src-tauri/src/commands/{snapshot,devices}.rs`                                                               |
+| VZ helper (ObjC)                | `src-tauri/resources/vz/wandroid-vz.m`                                                                       |
+| Guest boot script               | `src-tauri/resources/vz/android-start.sh`                                                                    |
+| Kernel build                    | `src-tauri/resources/vz/build-kernel-android.sh`                                                             |
+| Benchmarks                      | `src-tauri/examples/{fast_boot,apfs_clone,vsock_adb,virtiofs_bench,balloon_bench,farm_test,snapshot_e2e}.rs` |
+| Research + numbers              | `docs/research/breakthrough-performance.md`                                                                  |
+| Limitations                     | `docs/known-limitations.md`                                                                                  |

@@ -38,18 +38,19 @@ and `app_process` needs no root.
 ## What we bundle
 
 `src-tauri/resources/scrcpy/scrcpy-server` (committed, 732 KB, Apache-2.0)
-+ `LICENSE-scrcpy`. Resolved at runtime like the SDK bundle
-(`paths::scrcpy_server_path()`), pushed to the device on stream start.
+
+- `LICENSE-scrcpy`. Resolved at runtime like the SDK bundle
+  (`paths::scrcpy_server_path()`), pushed to the device on stream start.
 
 ## Decoding & rendering decision
 
 Options considered:
 
-| Approach | Pros | Cons |
-|---|---|---|
-| VideoToolbox from Rust (objc2/coremedia) | native control | large unsafe FFI surface, no maintained crate, must ship RGBA to webview (1080p60 RGBA ≈ 475 MB/s → needs mmap + custom protocol) |
-| libmpv window overlay | battle-tested player | native window layering fights the webview, heavy dependency, input routing hacks |
-| **WebCodecs in the WKWebView (chosen)** | hardware decode (WebKit uses VideoToolbox internally), zero unsafe code, frames never leave the GPU (`VideoFrame` → canvas), only the **compressed** stream crosses IPC (~1 MB/s at 8 Mbps vs 475 MB/s raw) | requires Safari 16.4+ WebKit (macOS 13.3+; our target is Apple Silicon ≥ macOS 13) |
+| Approach                                 | Pros                                                                                                                                                                                                        | Cons                                                                                                                              |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| VideoToolbox from Rust (objc2/coremedia) | native control                                                                                                                                                                                              | large unsafe FFI surface, no maintained crate, must ship RGBA to webview (1080p60 RGBA ≈ 475 MB/s → needs mmap + custom protocol) |
+| libmpv window overlay                    | battle-tested player                                                                                                                                                                                        | native window layering fights the webview, heavy dependency, input routing hacks                                                  |
+| **WebCodecs in the WKWebView (chosen)**  | hardware decode (WebKit uses VideoToolbox internally), zero unsafe code, frames never leave the GPU (`VideoFrame` → canvas), only the **compressed** stream crosses IPC (~1 MB/s at 8 Mbps vs 475 MB/s raw) | requires Safari 16.4+ WebKit (macOS 13.3+; our target is Apple Silicon ≥ macOS 13)                                                |
 
 Transport: **Tauri 2 `ipc::Channel`** with `InvokeResponseBody::Raw` — binary
 frames as ArrayBuffers, no base64. Each message = our own 16-byte header
@@ -67,20 +68,20 @@ tunnel adds <1 ms on-device. Measured numbers are recorded by the
 
 ## Control protocol (client → server, big-endian)
 
-| Type | Name | Layout after the type byte |
-|---|---|---|
-| 0 | INJECT_KEYCODE | action:u8, keycode:i32, repeat:i32, metastate:i32 |
-| 1 | INJECT_TEXT | len:u32, utf8 (≤300) |
-| 2 | INJECT_TOUCH_EVENT | action:u8, pointer_id:u64, x:i32, y:i32, screen_w:u16, screen_h:u16, pressure:u16 (fixed-point), action_button:i32, buttons:i32 |
-| 3 | INJECT_SCROLL_EVENT | x:i32, y:i32, screen_w:u16, screen_h:u16, hscroll:i16 (fp), vscroll:i16 (fp), buttons:i32 |
-| 4 | BACK_OR_SCREEN_ON | action:u8 |
-| 5/6/7 | EXPAND_NOTIFICATION_PANEL / EXPAND_SETTINGS_PANEL / COLLAPSE_PANELS | (empty) |
-| 8 | GET_CLIPBOARD | copy_key:u8 |
-| 9 | SET_CLIPBOARD | sequence:u64, paste:u8, len:u32, utf8 |
-| 10 | SET_DISPLAY_POWER | on:u8 |
-| 11 | ROTATE_DEVICE | (empty) |
-| 16 | START_APP | len:u8, name |
-| 21 | RESIZE_DISPLAY | width:u16, height:u16 |
+| Type  | Name                                                                | Layout after the type byte                                                                                                      |
+| ----- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| 0     | INJECT_KEYCODE                                                      | action:u8, keycode:i32, repeat:i32, metastate:i32                                                                               |
+| 1     | INJECT_TEXT                                                         | len:u32, utf8 (≤300)                                                                                                            |
+| 2     | INJECT_TOUCH_EVENT                                                  | action:u8, pointer_id:u64, x:i32, y:i32, screen_w:u16, screen_h:u16, pressure:u16 (fixed-point), action_button:i32, buttons:i32 |
+| 3     | INJECT_SCROLL_EVENT                                                 | x:i32, y:i32, screen_w:u16, screen_h:u16, hscroll:i16 (fp), vscroll:i16 (fp), buttons:i32                                       |
+| 4     | BACK_OR_SCREEN_ON                                                   | action:u8                                                                                                                       |
+| 5/6/7 | EXPAND_NOTIFICATION_PANEL / EXPAND_SETTINGS_PANEL / COLLAPSE_PANELS | (empty)                                                                                                                         |
+| 8     | GET_CLIPBOARD                                                       | copy_key:u8                                                                                                                     |
+| 9     | SET_CLIPBOARD                                                       | sequence:u64, paste:u8, len:u32, utf8                                                                                           |
+| 10    | SET_DISPLAY_POWER                                                   | on:u8                                                                                                                           |
+| 11    | ROTATE_DEVICE                                                       | (empty)                                                                                                                         |
+| 16    | START_APP                                                           | len:u8, name                                                                                                                    |
+| 21    | RESIZE_DISPLAY                                                      | width:u16, height:u16                                                                                                           |
 
 Touch positions embed the **video size** (screen_w/h from the latest session
 meta); the server rejects events whose size doesn't match the current

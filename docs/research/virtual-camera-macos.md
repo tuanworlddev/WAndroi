@@ -30,7 +30,7 @@ is enough for testing camera capture flows, QR-scanner UIs, etc.
    supported equivalent (CoreMediaIO DAL plugins were deprecated/hardened;
    Camera Extensions require a signed system extension shipped by the host
    app — heavyweight, out of scope).
-4. **scrcpy `--camera-facing`** — mirrors the *device's* camera to the host
+4. **scrcpy `--camera-facing`** — mirrors the _device's_ camera to the host
    (wrong direction for this feature); noted for completeness.
 
 ## Recommendation

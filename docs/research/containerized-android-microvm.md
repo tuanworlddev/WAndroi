@@ -41,7 +41,7 @@ So a **full running Android instance costs ~1 GB host RAM** (the whole Android
 userspace — zygote, system_server, services — on top of the ~180 MB VM), vs
 **~2.6 GB for a standard emulator ⇒ ~2.6× lighter per running instance**, and
 each instance is an **instant APFS copy-on-write clone** of the base (near-zero
-extra disk). The ~17× figure applies to *bare* Linux microVMs, not a full
+extra disk). The ~17× figure applies to _bare_ Linux microVMs, not a full
 Android userspace — be precise about which. 51 unit tests, 0 clippy warnings.
 
 ### Approach (b) — binder-enabled kernel: ✅ VERIFIED
@@ -59,7 +59,7 @@ OVERLAY_BUILTIN_OK
 ```
 
 - ARM64 Linux **6.12.16** with `CONFIG_ANDROID_BINDER_IPC` + `ANDROID_BINDERFS`
-  + `EXT4_FS` + `OVERLAY_FS` + all `VIRTIO` **built-in (=y)**.
+  - `EXT4_FS` + `OVERLAY_FS` + all `VIRTIO` **built-in (=y)**.
 - Bundled as `resources/vz/guest-kernel-android` (38.5 MB); wired into
   `VmConfig::android()` / `container_android::available()`.
 - Reproducible via `resources/vz/build-kernel-android.sh` (builds inside a
@@ -96,7 +96,7 @@ Cleared live, in order (each an ordinary gate, all now scripted in
 
 - ✅ **Android boots to `sys.boot_completed=1`** (~24 s) and the **host adb
   connects**: `adb connect <vm-ip>:5555` → `device`, `ro.build.version.release
-  =13` (Android 13 / API 33), `uname` = `Linux waydroid 6.12.50 aarch64` (our
+=13` (Android 13 / API 33), `uname` = `Linux waydroid 6.12.50 aarch64` (our
   binder kernel), topResumedActivity = LineageOS QuickstepLauncher.
 
 **The decisive fix — `switch_root`, not chroot.** The last gate was a zygote
@@ -177,12 +177,12 @@ virtualization entitlement.
 
 Evidence chain (all observed):
 
-| Step | Result |
-|---|---|
-| `hv_vm_create()` ad-hoc + `com.apple.security.hypervisor` | **SUCCESS** (low-level HV needs no provisioning) |
-| VZ config **without** entitlement | validate fails: *"doesn't have the com.apple.security.virtualization entitlement"* |
-| VZ config **with** ad-hoc entitlement | validate passes; `startWithCompletionHandler` → **started=1** |
-| Guest kernel output on the virtio console | Alpine kernel boots, mounts initramfs, drops to its emergency shell (no rootfs attached) |
+| Step                                                      | Result                                                                                   |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `hv_vm_create()` ad-hoc + `com.apple.security.hypervisor` | **SUCCESS** (low-level HV needs no provisioning)                                         |
+| VZ config **without** entitlement                         | validate fails: _"doesn't have the com.apple.security.virtualization entitlement"_       |
+| VZ config **with** ad-hoc entitlement                     | validate passes; `startWithCompletionHandler` → **started=1**                            |
+| Guest kernel output on the virtio console                 | Alpine kernel boots, mounts initramfs, drops to its emergency shell (no rootfs attached) |
 
 The emergency shell is expected — we attached a kernel + initramfs but no
 root disk. It proves the kernel executes under VZ.
@@ -201,11 +201,11 @@ transform is implemented and unit-tested in `core/microvm.rs`
 Method: `vm_stat` free+inactive delta, VM up 8 s, Alpine kernel running.
 
 | Guest allocation | Host RAM consumed |
-|---|---|
-| 256 MB | 174 MB |
-| 512 MB | 125 MB |
-| 1024 MB | 151 MB |
-| 2048 MB | 193 MB |
+| ---------------- | ----------------- |
+| 256 MB           | 174 MB            |
+| 512 MB           | 125 MB            |
+| 1024 MB          | 151 MB            |
+| 2048 MB          | 193 MB            |
 
 Flat ~150 MB regardless of allocation → VZ pages in only what the guest
 touches. (Contrast the emulator: ~2.6 GB marginal, and lowering
@@ -264,9 +264,9 @@ touches. (Contrast the emulator: ~2.6 GB marginal, and lowering
 
 ## Roadmap decision
 
-| Version | Engine | Why |
-|---|---|---|
-| **v1.5** | QEMU emulator + **COW clones** (Goal 1) | Ships now; real disk/latency win; full Play compatibility; caps ~4–5 concurrent on 16 GB |
+| Version  | Engine                                           | Why                                                                                                                                           |
+| -------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| **v1.5** | QEMU emulator + **COW clones** (Goal 1)          | Ships now; real disk/latency win; full Play compatibility; caps ~4–5 concurrent on 16 GB                                                      |
 | **v2.0** | **Linux microVM + Waydroid containers** (Goal 2) | ~17× lighter RAM → 20–40 instances; needs bundled rootfs/image work; software GPU; some app compatibility trade-offs vs the official emulator |
 
 Both share the same host control plane (internal adb, scrcpy display), so

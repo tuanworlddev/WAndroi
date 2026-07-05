@@ -235,7 +235,7 @@ export default function Display() {
           </div>
         ) : (
           <span className="text-xs text-gray-400">
-            Input via scrcpy control (~5–15 ms)
+            Live touch via adb motionevent
           </span>
         )}
       </div>

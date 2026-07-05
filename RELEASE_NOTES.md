@@ -1,11 +1,27 @@
 # WAndroid Release Notes
 
-## 0.4.0 — Instant Lightweight devices (snapshots, VSOCK, fast I/O)
+## 0.4.0 — microVM-only + Instant Lightweight devices
+
+### The app is now Lightweight-only (~130 MB, was ~9.5 GB)
+
+- **The Standard engine (QEMU Android Emulator) has been removed.** WAndroid
+  now runs a single engine: real Android 13 in a macOS Virtualization.framework
+  Linux microVM. The emulator binary and the ~9.4 GB of Google Play system
+  images no longer ship — the app bundle is ~130 MB (DMG ~52 MB) and carries
+  only `adb` plus the microVM assets.
+- **Consequence: no Google Play / GApps.** Install apps by sideloading APKs
+  (drag & drop or the in-device browser). Apps that hard-require Play Services
+  won't work. This was a deliberate trade for size + focus.
+- Removed with it: ~2,900 lines of QEMU code (emulator/AVD/qcow2/scrcpy/SDK
+  download) and the matching UI (Create-device wizard, SDK setup, GPU/clipboard/
+  notification/GPS/camera settings). Nothing to download on first run — setup
+  just copies the bundled adb.
 
 All numbers measured live on an Apple M5 / macOS 26.5; methodology in
 `docs/research/breakthrough-performance.md`.
 
 ### ~1-second device starts (suspend/resume snapshots)
+
 - **Stopping a Lightweight device now suspends it to a snapshot; the next
   start resumes the exact machine state — memory, apps, screen — in about a
   second** (measured 0.9–1.0 s to a working adb; 39× faster than the 36 s
@@ -17,6 +33,7 @@ All numbers measured live on an Apple M5 / macOS 26.5; methodology in
 - The guest clock resyncs itself after a resume (HTTP-date based).
 
 ### adb over VSOCK
+
 - Lightweight adb now rides a direct host↔guest VSOCK channel (TCP fallback
   for old kernels): immune to NAT DHCP IP churn — endpoints no longer break
   when the VM's IP changes — and `adb push` runs ~4× faster (427 vs
@@ -26,6 +43,7 @@ All numbers measured live on an Apple M5 / macOS 26.5; methodology in
   fine); attach now restarts the server once when that happens.
 
 ### Faster disk I/O + leaner instances
+
 - Instance disks run with relaxed host sync (`--disk-sync none`):
   fsync-heavy Android I/O (SQLite everywhere) is ~15× faster. Instances are
   disposable APFS clones, so a host crash costs nothing a re-clone can't
@@ -37,6 +55,7 @@ All numbers measured live on an Apple M5 / macOS 26.5; methodology in
 - Guest kernel 6.12.95: + virtio-fs, vsock, zram (lzo-rle/zstd).
 
 ### Notes
+
 - Memory ballooning was researched and is a dead end on macOS 26.5 (the
   guest cooperates; VZ never returns the pages) — documented in
   known-limitations; lower allocations + zram are the supported density path.
@@ -44,6 +63,7 @@ All numbers measured live on an Apple M5 / macOS 26.5; methodology in
 ## 0.3.0 — Embedded display & device experience (V1.1 + V1.3)
 
 ### Embedded display (V1.1)
+
 - **The Android screen now streams directly inside WAndroid** — new
   "Display" page + a 📺 button on every running instance. Powered by the
   scrcpy v4.0 protocol (server pushed over ADB, H.264 over an ADB tunnel),
@@ -58,6 +78,7 @@ All numbers measured live on an Apple M5 / macOS 26.5; methodology in
   live resolution + fps overlay.
 
 ### Device experience (V1.3)
+
 - **Clipboard sync** (bidirectional, on by default): Mac ⇄ Android while a
   stream runs. Verified live: SetClipboard roundtrip echoed by the device.
 - **Notification mirroring** (opt-in): Android notifications forwarded to
@@ -68,11 +89,11 @@ All numbers measured live on an Apple M5 / macOS 26.5; methodology in
   (docs/research/virtual-camera-macos.md).
 
 ### Under the hood
+
 - scrcpy-server v4.0 bundled (Apache-2.0); protocol implemented from the
   pinned v4.0 sources with 6 binary-layout unit tests + a 10-check live
   smoke harness (`cargo run --example smoke_stream`).
 - All existing features regression-tested (20-check self-contained smoke).
-
 
 ## 0.2.0 — Self-contained edition
 
@@ -87,7 +108,7 @@ Android runs.
   `scripts/prepare-bundle-sdk.sh`).
 - On first launch WAndroid silently installs them into
   `~/Library/Application Support/WAndroid/` (a few seconds, no network).
-- Builds *without* a bundled payload offer a license-gated download from
+- Builds _without_ a bundled payload offer a license-gated download from
   Google's official repository instead (~2 GB) — the compliant path for
   public distribution.
 - avdmanager and sdkmanager are gone: WAndroid creates AVDs in pure Rust

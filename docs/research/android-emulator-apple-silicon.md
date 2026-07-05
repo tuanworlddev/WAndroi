@@ -12,12 +12,12 @@ Detection order (all verified on this machine):
 
 Binary locations inside the SDK root:
 
-| Tool | Path | Version found |
-|---|---|---|
-| adb | `platform-tools/adb` | 1.0.41 (35.x platform-tools) |
-| emulator | `emulator/emulator` | 36.6.11 stable → upgraded to 37.1.6 |
-| avdmanager | `cmdline-tools/latest/bin/avdmanager` | cmdline-tools 19.0 |
-| sdkmanager | `cmdline-tools/latest/bin/sdkmanager` | cmdline-tools 19.0 |
+| Tool       | Path                                  | Version found                       |
+| ---------- | ------------------------------------- | ----------------------------------- |
+| adb        | `platform-tools/adb`                  | 1.0.41 (35.x platform-tools)        |
+| emulator   | `emulator/emulator`                   | 36.6.11 stable → upgraded to 37.1.6 |
+| avdmanager | `cmdline-tools/latest/bin/avdmanager` | cmdline-tools 19.0                  |
+| sdkmanager | `cmdline-tools/latest/bin/sdkmanager` | cmdline-tools 19.0                  |
 
 `cmdline-tools` was **missing** on the test machine (Android Studio manages the SDK
 itself and does not require it). It installs cleanly by unzipping the official
@@ -47,7 +47,7 @@ Symptom chain (fully reproduced):
    the check → it logs `WARNING | hvf is not enabled on this aarch64 host.` and
    starts QEMU with `-cpu cortex-a53` and **no accelerator** (pure TCG).
 3. On macOS 26.5 the TCG JIT fails (`qemu_mprotect__osdep: mprotect failed:
-   Permission denied` repeated) → the guest vCPU never executes: QEMU sits at
+Permission denied` repeated) → the guest vCPU never executes: QEMU sits at
    ~0.1 % CPU forever, `adb devices` shows the serial stuck at `offline`.
 
 **Workaround (must be automated by WAndroid after every AVD creation):**
@@ -59,10 +59,10 @@ sed -i '' 's/^target=android-0$/target=android-37.1/' ~/.android/avd/<name>.ini
 
 Also patch `<name>.avd/config.ini`, where avdmanager writes unwanted defaults:
 
-| Key | avdmanager writes | should be |
-|---|---|---|
-| `PlayStore.enabled` | `no` | `yes` (for playstore images) |
-| `hw.keyboard` | `no` | `yes` (host keyboard input) |
+| Key                 | avdmanager writes | should be                    |
+| ------------------- | ----------------- | ---------------------------- |
+| `PlayStore.enabled` | `no`              | `yes` (for playstore images) |
+| `hw.keyboard`       | `no`              | `yes` (host keyboard input)  |
 
 After the fix the same AVD boots with `-enable-hvf` in **36 s cold** / **15 s warm**.
 
@@ -74,10 +74,10 @@ Android Studio's own AVD creator writes the correct `target=` value.
 
 Both modes validated with the fixed AVD (headless `-no-window`, `-no-snapshot`):
 
-| Mode | Result | Boot time | Notes |
-|---|---|---|---|
-| `-gpu host` | works | 36 s (cold) | gfxstream over Metal ("Apple M5" adapter, OpenGL ES 3.0 / 4.1 Metal). Recommended default. |
-| `-gpu swiftshader_indirect` | works | 15 s (warm, dex caches hot) | CPU rasterizer; safe fallback, slower rendering under load. |
+| Mode                        | Result | Boot time                   | Notes                                                                                      |
+| --------------------------- | ------ | --------------------------- | ------------------------------------------------------------------------------------------ |
+| `-gpu host`                 | works  | 36 s (cold)                 | gfxstream over Metal ("Apple M5" adapter, OpenGL ES 3.0 / 4.1 Metal). Recommended default. |
+| `-gpu swiftshader_indirect` | works  | 15 s (warm, dex caches hot) | CPU rasterizer; safe fallback, slower rendering under load.                                |
 
 ## Boot / lifecycle commands (all validated)
 

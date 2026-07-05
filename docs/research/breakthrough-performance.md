@@ -11,13 +11,13 @@ virtio-blk with full sync, adb over NAT TCP, full-copy provisioning (qcow2-free 
 
 ## Executive summary
 
-| Direction | Result (measured) | Verdict |
-|---|---|---|
-| **D1 VZ snapshot** | cold boot 43.8 s → **restore 739 ms** to adb-ready (**59×**); state file 503 MB for a 2 GB VM | ✅ ship first |
-| **D5 APFS clonefile** | 17 GB image clone **0.2 ms**, +0 KB disk (COW); byte copy 5.5 s (**~28 000×**) | ✅ already load-bearing; formalized |
-| **D2 I/O** | fsync-heavy path (Android's real pattern): **15×** via `--disk-sync none` on existing virtio-blk; **23×** via virtio-fs; seq I/O is GB/s-class either way | ✅ one-flag win |
-| **D4 adb/VSOCK** | push **4.2×** (102→427 MB/s), shell latency tie (adb client floor ~8.5 ms), **immune to DHCP IP churn** | ✅ reliability win |
-| **D3 balloon+zram** | balloon inflates guest-side but host footprint does NOT shrink (2 096 MB flat) — **dead end on macOS 26.5**; zram works → the lever is smaller allocations | 🔴 balloon no / 🟢 zram yes |
+| Direction             | Result (measured)                                                                                                                                          | Verdict                             |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| **D1 VZ snapshot**    | cold boot 43.8 s → **restore 739 ms** to adb-ready (**59×**); state file 503 MB for a 2 GB VM                                                              | ✅ ship first                       |
+| **D5 APFS clonefile** | 17 GB image clone **0.2 ms**, +0 KB disk (COW); byte copy 5.5 s (**~28 000×**)                                                                             | ✅ already load-bearing; formalized |
+| **D2 I/O**            | fsync-heavy path (Android's real pattern): **15×** via `--disk-sync none` on existing virtio-blk; **23×** via virtio-fs; seq I/O is GB/s-class either way  | ✅ one-flag win                     |
+| **D4 adb/VSOCK**      | push **4.2×** (102→427 MB/s), shell latency tie (adb client floor ~8.5 ms), **immune to DHCP IP churn**                                                    | ✅ reliability win                  |
+| **D3 balloon+zram**   | balloon inflates guest-side but host footprint does NOT shrink (2 096 MB flat) — **dead end on macOS 26.5**; zram works → the lever is smaller allocations | 🔴 balloon no / 🟢 zram yes         |
 
 The two compose: **snapshot restore (D1) + clonefile disk freeze (D5)** is the
 "instant device" product story — pause→save on app quit, sub-second resume on
@@ -35,23 +35,24 @@ ObjC helper is ours, so extending it was the whole integration surface.
 
 **Measured (examples/fast_boot.rs, real Android 13 Waydroid lab VM, 2 GB/5 vCPU):**
 
-| Step | Time |
-|---|---|
-| rootfs APFS clone | 0–1 ms |
-| cold boot → `START_DONE` | 43 781 ms |
-| cold boot → adb ready | **43 837 ms** |
-| `pause` | 5 ms |
-| `save` (state file 503.3 MB) | 775 ms |
-| disk freeze (clonefile) | 0 ms |
-| restore → resumed (fresh process) | 616 ms |
-| restore → **adb ready total** | **739 ms** |
-| **speedup** | **59.3×** |
+| Step                              | Time          |
+| --------------------------------- | ------------- |
+| rootfs APFS clone                 | 0–1 ms        |
+| cold boot → `START_DONE`          | 43 781 ms     |
+| cold boot → adb ready             | **43 837 ms** |
+| `pause`                           | 5 ms          |
+| `save` (state file 503.3 MB)      | 775 ms        |
+| disk freeze (clonefile)           | 0 ms          |
+| restore → resumed (fresh process) | 616 ms        |
+| restore → **adb ready total**     | **739 ms**    |
+| **speedup**                       | **59.3×**     |
 
 Restored guest verified functional: `sys.boot_completed=1`, `input tap` works,
 `screencap` returns a PNG, wayvnc :5900 accepting. Repeat restore: 913 ms.
 Tiny-guest control: 512 MB Linux VM → 23 MB state, restore 151–235 ms.
 
 **Requirements discovered (all verified by forcing the failure):**
+
 1. **Identical config or "invalid argument":** the VZ machine identifier
    (`VZGenericMachineIdentifier`) **and** the NIC MAC must match the saved VM
    exactly. The helper persists both under `--state-dir` (machine-id.bin,
@@ -80,19 +81,20 @@ Tiny-guest control: 512 MB Linux VM → 23 MB state, restore 151–235 ms.
 ## D5 — APFS clonefile for VM images
 
 `core/apfs_vm_clone.rs`: `clonefile(2)` FFI + honest fallback (`clone_or_copy`)
-+ `supports_clone` probe (clones a 1-byte file and reads errno — beats parsing
-mount tables). `cp -c` was already used ad hoc for instance creation; this
-makes it a first-class, benchmarked primitive.
+
+- `supports_clone` probe (clones a 1-byte file and reads errno — beats parsing
+  mount tables). `cp -c` was already used ad hoc for instance creation; this
+  makes it a first-class, benchmarked primitive.
 
 **Measured (examples/apfs_clone.rs, real base image — 17.2 GB logical / 4.18 GB allocated):**
 
-| Op | Time |
-|---|---|
-| clonefile | **0.2 ms** |
-| second clone (container free-space delta) | 0.1 ms, **+0 KB** |
-| `std::fs::copy` | 0.1 ms (macOS fcopyfile clones on APFS too) |
-| `dd` true byte copy | 5 535 ms |
-| **clonefile vs byte copy** | **~28 000×** |
+| Op                                        | Time                                        |
+| ----------------------------------------- | ------------------------------------------- |
+| clonefile                                 | **0.2 ms**                                  |
+| second clone (container free-space delta) | 0.1 ms, **+0 KB**                           |
+| `std::fs::copy`                           | 0.1 ms (macOS fcopyfile clones on APFS too) |
+| `dd` true byte copy                       | 5 535 ms                                    |
+| **clonefile vs byte copy**                | **~28 000×**                                |
 
 COW independence verified (write to clone; source unchanged). Limitations:
 same-APFS-volume only (EXDEV across volumes, ENOTSUP on ExFAT/SMB) — the
@@ -104,11 +106,11 @@ fallback keeps external-drive installs correct, just slower.
 sequential + 300 × create-4k-write-fsync; virtio-blk target = APFS-cloned ext4
 image, virtio-fs target = host APFS dir):**
 
-| Workload | virtio-blk (default) | virtio-fs | virtio-blk `--disk-sync none` |
-|---|---|---|---|
-| seq write 1 GB | 3.2 GB/s | 2.5 GB/s | **4.5 GB/s** |
-| seq read 1 GB | 3.4 GB/s | 4.2 GB/s | 2.1 GB/s¹ |
-| create+4k+fsync ×300 | **108 ops/s** | 2 500–2 727 ops/s | **1 667 ops/s** |
+| Workload             | virtio-blk (default) | virtio-fs         | virtio-blk `--disk-sync none` |
+| -------------------- | -------------------- | ----------------- | ----------------------------- |
+| seq write 1 GB       | 3.2 GB/s             | 2.5 GB/s          | **4.5 GB/s**                  |
+| seq read 1 GB        | 3.4 GB/s             | 4.2 GB/s          | 2.1 GB/s¹                     |
+| create+4k+fsync ×300 | **108 ops/s**        | 2 500–2 727 ops/s | **1 667 ops/s**               |
 
 ¹ single-run variance; reads sit in the multi-GB/s band on every config.
 
@@ -151,11 +153,11 @@ connection). `core/vsock_adb_proxy.rs` orchestrates and returns an endpoint
 
 **Measured (examples/vsock_adb.rs — same VM, both transports, 256 MB payload):**
 
-| Metric | TCP (NAT) | VSOCK | Δ |
-|---|---|---|---|
-| `adb shell echo` median (30×) | 8.6 ms | 8.5 ms | tie |
-| `adb push` | 102 MB/s | **427 MB/s** | **4.2×** |
-| `adb pull` | 732 MB/s | 804 MB/s | 1.1× |
+| Metric                        | TCP (NAT) | VSOCK        | Δ        |
+| ----------------------------- | --------- | ------------ | -------- |
+| `adb shell echo` median (30×) | 8.6 ms    | 8.5 ms       | tie      |
+| `adb push`                    | 102 MB/s  | **427 MB/s** | **4.2×** |
+| `adb pull`                    | 732 MB/s  | 804 MB/s     | 1.1×     |
 
 Honest read: the shell-latency floor is the adb client/server itself, not the
 transport — "zero-latency adb" is not achievable by swapping transports. The
@@ -180,20 +182,20 @@ each lab's XPC pid is attributed by pid set-difference around its boot.
 
 3 × 2 GB idle Android instances (examples/balloon_bench.rs, RSS of helper+XPC):
 
-| | per instance |
-|---|---|
-| baseline (idle, zram on) | 3 165 MB RSS |
-| after `balloon 1024`, 60 s settle | 3 213 MB RSS (−2% — noise) |
-| Android under deflation | still responsive (Settings launches in 594–729 ms) |
+|                                   | per instance                                       |
+| --------------------------------- | -------------------------------------------------- |
+| baseline (idle, zram on)          | 3 165 MB RSS                                       |
+| after `balloon 1024`, 60 s settle | 3 213 MB RSS (−2% — noise)                         |
+| Android under deflation           | still responsive (Settings launches in 594–729 ms) |
 
 Controlled A/B on a single VM (footprint = macOS phys_footprint, the metric
 that actually drives memory pressure; RSS includes reclaimable pages):
 
-| | RSS | footprint |
-|---|---|---|
-| before balloon | 3 121 MB | **2 096 MB** |
+|                       | RSS      | footprint    |
+| --------------------- | -------- | ------------ |
+| before balloon        | 3 121 MB | **2 096 MB** |
 | balloon→1024 MB, 45 s | 3 210 MB | **2 096 MB** |
-| 90 s | 3 211 MB | **2 096 MB** |
+| 90 s                  | 3 211 MB | **2 096 MB** |
 
 Guest-side proof that the balloon itself works (1 GB minimal guest, android
 kernel): `virtio_balloon` bound; `balloon 384` → guest MemFree 897 → 259 MB.
@@ -207,6 +209,7 @@ pages to macOS in any accounting we could observe (footprint, RSS, 90 s).
 The `<500 MB/instance` target is NOT achievable this way.
 
 What actually moves RAM/instance on VZ (measured levers):
+
 - **Footprint tracks touched pages, not allocation** — a 2 GB-alloc idle
   Android instance costs ~2.1 GB footprint (~3.1 GB RSS incl. reclaimable).
   The lever is allocating less.
@@ -221,13 +224,13 @@ What actually moves RAM/instance on VZ (measured levers):
 
 1. **`--disk-sync none` for instance disks** (D2) — one helper flag + one
    argv in `microvm::start`. 15× on Android's dominant I/O pattern. Zero new
-   architecture. *Do first.*
+   architecture. _Do first._
 2. **Snapshot suspend/resume** (D1+D5) — on instance stop: `pause → save →
-   freeze disk`; on start: restore if a snapshot exists, else cold boot + save
+freeze disk`; on start: restore if a snapshot exists, else cold boot + save
    after first ready. Product effect: every device start after the first is
    **<1 s** instead of ~44 s. Needs: per-instance state dir (already), stale-
    snapshot invalidation (kernel/initrd/rootfs hash), clock re-sync hook.
-   *The headline feature.*
+   _The headline feature._
 3. **adb over VSOCK** (D4) — keep TCP as fallback, prefer vsock endpoint when
    the kernel supports it. Kills the IP-churn failure class; 4× faster APK
    installs. Also carries the post-restore control agent.
@@ -239,6 +242,7 @@ What actually moves RAM/instance on VZ (measured levers):
    migration only if the FUSE-hop cost proves acceptable under real app load.
 
 ### Non-goals / dead ends mapped
+
 - **Balloon-based host-RAM reclaim: dead end** — guest inflates, macOS
   footprint never drops (controlled A/B, 90 s, macOS 26.5).
 - Golden-snapshot forking to N instances: **impossible** (machine-id+MAC
@@ -248,6 +252,7 @@ What actually moves RAM/instance on VZ (measured levers):
   user-visible.
 
 ### Open issues for productization
+
 - adb transport occasionally reports `device offline`/`not found` after
   repeated restores of one snapshot + an `adb kill-server` (guest NETWORK
   stays fine — ping 0.19 ms). Reproduce + fix before shipping D1; the vsock

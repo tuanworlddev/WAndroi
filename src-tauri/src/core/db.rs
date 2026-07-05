@@ -12,12 +12,11 @@ use super::sync_manager::SyncGroup;
 pub struct Instance {
     pub id: String,
     pub name: String,
-    /// The backing identifier. For `engine_type = "qemu"` this is the AVD name;
-    /// for `engine_type = "microvm"` it is the container/VM id used by
-    /// `container_android`.
+    /// The container/VM id used by `container_android` (kept named `avd_name`
+    /// for schema compatibility with pre-0.4 databases).
     pub avd_name: String,
-    /// `"qemu"` (standard emulator, Google Play) or `"microvm"` (lightweight
-    /// Waydroid Android in a VZ Linux microVM, no Google Play).
+    /// Always `"microvm"` on this build (the field is retained so pre-0.4
+    /// databases, which may hold legacy `"qemu"` rows, still deserialize).
     #[serde(default = "default_engine")]
     pub engine_type: String,
     pub android_version: Option<String>,
@@ -38,7 +37,7 @@ pub struct Instance {
 }
 
 fn default_engine() -> String {
-    "qemu".into()
+    "microvm".into()
 }
 
 #[derive(Debug, Clone, Deserialize)]

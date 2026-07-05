@@ -6,6 +6,12 @@ low-latency display. Users install a DMG; no SDK, no Java, nothing else.
 **Stack:** Tauri 2 · Rust · React 19 + TypeScript + Tailwind 4 · SQLite · scrcpy v4.0 protocol · WebCodecs · VZ microVM
 **Built & verified on:** Apple M5, 24 GB RAM, macOS 26.5.1
 
+> **v0.4.0 — microVM-only.** WAndroid now ships a single engine (Lightweight
+> microVM); the Standard QEMU emulator + Google Play system images were removed
+> to cut the app from ~9.5 GB to ~130 MB. The sections below describe the
+> now-removed v0.3.0 Standard-engine work and are kept for history — the live
+> product is the microVM engine (`docs/microvm-engine.md`).
+>
 > **v0.4.0 — Instant Lightweight devices.** The microVM engine gained
 > suspend/resume snapshots (stop→save, start→**~1 s restore**, 37-59×), adb +
 > display over **VSOCK** (no NAT/DHCP dependency; 4.2× faster push; survives a
@@ -22,19 +28,19 @@ low-latency display. Users install a DMG; no SDK, no Java, nothing else.
 
 ## Deliverables status
 
-| # | Deliverable | Status |
-|---|---|---|
-| 1 | `docs/research/scrcpy-integration.md` | ✅ protocol extracted from pinned v4.0 sources |
-| 2 | `core/scrcpy_video.rs` | ✅ session mgmt, tunnel handshake, v4.0 demux, stats, registry |
-| 3 | `core/scrcpy_control.rs` | ✅ binary encoders + device messages, 6 layout unit tests |
-| 4 | `core/notifications.rs` | ✅ dumpsys poller + parser (unit-tested) + osascript notifier |
-| 5 | Command delegations | ✅ `commands/stream.rs`, `commands/device_extras.rs` (11 new commands, adb fallback everywhere) |
-| 6 | `EmbeddedDisplay.tsx` | ✅ WebCodecs hardware decode → canvas, pointer/keyboard capture, toolbar, fullscreen |
-| 7 | Instance page integration | ✅ Display page + sidebar entry + per-instance 📺 button; "detach" = native window keeps running |
-| 8 | Clipboard sync (bidirectional) | ✅ pbpaste monitor → SetClipboard; device CLIPBOARD msg → pbcopy; settings toggle |
-| 9 | GPS spoofing UI | ✅ Sensors panel per running instance (`adb emu geo fix`) |
-| 10 | Settings/logs/smoke tests | ✅ toggles + intervals; `smoke_stream` live harness; original smoke extended |
-| 11 | Limitations + research docs | ✅ items 16–22 added; `virtual-camera-macos.md` (webcam passthrough → V1.4) |
+| #   | Deliverable                           | Status                                                                                           |
+| --- | ------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| 1   | `docs/research/scrcpy-integration.md` | ✅ protocol extracted from pinned v4.0 sources                                                   |
+| 2   | `core/scrcpy_video.rs`                | ✅ session mgmt, tunnel handshake, v4.0 demux, stats, registry                                   |
+| 3   | `core/scrcpy_control.rs`              | ✅ binary encoders + device messages, 6 layout unit tests                                        |
+| 4   | `core/notifications.rs`               | ✅ dumpsys poller + parser (unit-tested) + osascript notifier                                    |
+| 5   | Command delegations                   | ✅ `commands/stream.rs`, `commands/device_extras.rs` (11 new commands, adb fallback everywhere)  |
+| 6   | `EmbeddedDisplay.tsx`                 | ✅ WebCodecs hardware decode → canvas, pointer/keyboard capture, toolbar, fullscreen             |
+| 7   | Instance page integration             | ✅ Display page + sidebar entry + per-instance 📺 button; "detach" = native window keeps running |
+| 8   | Clipboard sync (bidirectional)        | ✅ pbpaste monitor → SetClipboard; device CLIPBOARD msg → pbcopy; settings toggle                |
+| 9   | GPS spoofing UI                       | ✅ Sensors panel per running instance (`adb emu geo fix`)                                        |
+| 10  | Settings/logs/smoke tests             | ✅ toggles + intervals; `smoke_stream` live harness; original smoke extended                     |
+| 11  | Limitations + research docs           | ✅ items 16–22 added; `virtual-camera-macos.md` (webcam passthrough → V1.4)                      |
 
 ## Live verification (all against a real booted emulator)
 

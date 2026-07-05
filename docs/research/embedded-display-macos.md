@@ -1,12 +1,12 @@
 # Embedded Display on macOS — Research (Phase 12, no code)
 
-Question: can WAndroid v2 show the Android screen *inside* the WAndroid window
+Question: can WAndroid v2 show the Android screen _inside_ the WAndroid window
 instead of the emulator's own window?
 
 ## Option A — Re-parent the emulator's native window: NOT VIABLE
 
 macOS has no public API to adopt another process's window. `CGWindow` APIs can
-*capture* pixels but not embed live windows; accessibility APIs can move/resize
+_capture_ pixels but not embed live windows; accessibility APIs can move/resize
 another app's windows but not re-parent them. The private `CGSWindow` API family
 is unstable and App-Store-hostile. Verdict: dead end (matches spec expectation).
 

@@ -17,19 +17,19 @@ Source: `sdkmanager --list` (stable channel), 2026-07-04.
 
 ## Full stable list (arm64-v8a, google_apis_playstore*)
 
-| Package | API | Notes |
-|---|---|---|
-| android-28;google_apis_playstore | 28 | oldest arm64 Play image |
-| android-29;google_apis_playstore | 29 | exists (spec doubted this) |
-| android-30;google_apis_playstore | 30 | |
-| android-31;google_apis_playstore | 31 | |
-| android-32;google_apis_playstore | 32 | |
-| android-33;google_apis_playstore (+ext4, ext5) | 33 | |
-| android-34;google_apis_playstore (+ext8/10/11/12) | 34 | |
-| android-35;google_apis_playstore (+ext14/15, _ps16k, _tablet) | 35 | |
-| android-36;google_apis_playstore (+ext18/19, _ps16k) | 36 | newest integer target |
-| android-36.1;google_apis_playstore (+_ps16k) | 36 (QPR) | dot target — needs .ini patch |
-| android-37.0 / android-37.1;google_apis_playstore_ps16k | 37 | Android 17; **ps16k only** on arm64 |
+| Package                                                       | API      | Notes                               |
+| ------------------------------------------------------------- | -------- | ----------------------------------- |
+| android-28;google_apis_playstore                              | 28       | oldest arm64 Play image             |
+| android-29;google_apis_playstore                              | 29       | exists (spec doubted this)          |
+| android-30;google_apis_playstore                              | 30       |                                     |
+| android-31;google_apis_playstore                              | 31       |                                     |
+| android-32;google_apis_playstore                              | 32       |                                     |
+| android-33;google_apis_playstore (+ext4, ext5)                | 33       |                                     |
+| android-34;google_apis_playstore (+ext8/10/11/12)             | 34       |                                     |
+| android-35;google_apis_playstore (+ext14/15, _ps16k, _tablet) | 35       |                                     |
+| android-36;google_apis_playstore (+ext18/19, _ps16k)          | 36       | newest integer target               |
+| android-36.1;google_apis_playstore (+_ps16k)                  | 36 (QPR) | dot target — needs .ini patch       |
+| android-37.0 / android-37.1;google_apis_playstore_ps16k       | 37       | Android 17; **ps16k only** on arm64 |
 
 Filter used:
 

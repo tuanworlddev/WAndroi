@@ -14,7 +14,7 @@ Living document — updated per phase. Last update: Phase 0 (2026-07-04).
    after creation (see android-emulator-apple-silicon.md).
 3. **macOS 26.x cannot run the emulator without HVF.** QEMU's TCG fallback dies
    with `mprotect: Permission denied`. If HVF is unavailable (`sysctl
-   kern.hv_support` ≠ 1), the emulator will not work at all.
+kern.hv_support` ≠ 1), the emulator will not work at all.
 4. **One AVD = one running instance.** The same AVD cannot be started twice
    (writable disk lock). Multi-instance = multiple AVDs (WAndroid creates/clones
    distinct AVDs per instance).
