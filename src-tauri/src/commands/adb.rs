@@ -78,11 +78,6 @@ pub async fn adb_launch_package(
 }
 
 #[tauri::command]
-pub async fn adb_open_play_store(app: AppHandle, instance_id: String) -> Result<()> {
-    with_adb(app, instance_id, |adb, serial| adb.open_play_store(serial)).await
-}
-
-#[tauri::command]
 pub async fn adb_push_file(
     app: AppHandle,
     instance_id: String,

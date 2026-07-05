@@ -43,7 +43,6 @@ pub fn run() {
             commands::adb::adb_list_apps,
             commands::adb::adb_app_version,
             commands::adb::adb_launch_package,
-            commands::adb::adb_open_play_store,
             commands::adb::adb_push_file,
             commands::adb::adb_pull_file,
             commands::adb::adb_list_dir,

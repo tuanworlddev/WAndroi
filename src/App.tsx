@@ -2,7 +2,6 @@ import { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useApp } from "./store";
 import {
-  configureNotificationMirroring,
   getSdkStatus,
   getSettings,
   listInstances,
@@ -16,7 +15,6 @@ import { applyTheme, watchSystemTheme } from "./theme";
 import Sidebar from "./components/Sidebar";
 import TopBar from "./components/TopBar";
 import LogDrawer from "./components/LogDrawer";
-import SetupWizard from "./components/SetupWizard";
 import FirstRunOverlay from "./components/FirstRunOverlay";
 import Toaster from "./components/Toaster";
 import Dashboard from "./pages/Dashboard";
@@ -56,13 +54,6 @@ export default function App() {
       .then((s) => {
         setSettings(s);
         applyTheme(s.theme ?? "system");
-        // Restore notification mirroring across restarts.
-        if (s.notification_mirroring === "true") {
-          configureNotificationMirroring(
-            true,
-            Number(s.notification_interval ?? "5"),
-          ).catch(console.error);
-        }
       })
       .catch(console.error);
     const unwatch = watchSystemTheme(
@@ -75,26 +66,16 @@ export default function App() {
     getSdkStatus()
       .then((status) => {
         setSdkStatus(status);
-        uiLog(
-          status.ready ? "info" : "warn",
-          status.ready
-            ? "Android runtime ready (self-contained)"
-            : "First-run setup pending",
-        );
-        // Fully-bundled install: set up automatically on first launch behind
-        // a blocking "preparing" screen. No downloads — components are
-        // copied out of the .app.
-        if (
-          !status.ready &&
-          status.bundle_available &&
-          status.bundle_has_image
-        ) {
-          uiLog("info", "Installing bundled Android runtime…");
+        // First launch: copy the bundled adb into the data dir (instant,
+        // offline — nothing to download). adb is all the Lightweight engine
+        // needs from the "SDK".
+        if (!status.ready) {
+          uiLog("info", "Preparing Android tools…");
           useApp.getState().setSetupActive(true);
           runInternalSetup()
             .then((s) => {
               setSdkStatus(s);
-              if (s.ready) notify("success", "Android runtime installed");
+              if (s.ready) notify("success", "Android tools ready");
               return listInstances().then(setInstances);
             })
             .catch((e) => notify("error", errorMessage(e)))
@@ -130,7 +111,6 @@ export default function App() {
         </main>
         <LogDrawer />
       </div>
-      <SetupWizard />
       <FirstRunOverlay />
       <Toaster />
     </div>

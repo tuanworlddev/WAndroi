@@ -137,10 +137,6 @@ impl Adb {
         Ok(())
     }
 
-    pub fn open_play_store(&self, serial: &str) -> Result<()> {
-        self.launch_package(serial, "com.android.vending")
-    }
-
     pub fn list_installed_packages(
         &self,
         serial: &str,

@@ -3,7 +3,6 @@ import { useApp, runningCount } from "../store";
 import { Card, Button, EmptyState } from "../components/ui";
 import { Smartphone } from "lucide-react";
 import StatusDot from "../components/StatusDot";
-import SetupCard from "../components/SetupCard";
 import { getHostResources, type HostResources } from "../api";
 
 export default function Dashboard() {
@@ -80,8 +79,6 @@ export default function Dashboard() {
           </div>
         </Card>
       </div>
-
-      {!sdkStatus?.ready && <SetupCard />}
 
       <Card
         title="Devices"

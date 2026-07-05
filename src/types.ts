@@ -25,13 +25,6 @@ export interface Instance {
   updated_at: string;
 }
 
-export interface Component {
-  name: string;
-  installed: boolean;
-  version: string | null;
-  path: string;
-}
-
 export interface SyncGroup {
   id: string;
   master_id: string;
@@ -47,36 +40,20 @@ export interface ProxyConfig {
   password?: string | null;
 }
 
-/** Status of the internal (bundled) SDK — no external SDK is ever used. */
+/** Runtime readiness for the Lightweight engine (bundled adb + VZ). */
 export interface SdkStatus {
   sdk_root: string;
   data_dir: string;
-  ready: boolean; // tools + at least one system image
-  tools_ready: boolean; // emulator + adb present
-  emulator: Component;
-  platform_tools: Component;
-  installed_images: string[];
-  bundle_available: boolean;
-  bundle_has_image: boolean;
-  hypervisor_ok: boolean;
-  licenses_accepted: boolean;
-}
-
-export interface SystemImage {
-  package: string; // e.g. "system-images;android-34;google_apis_playstore;arm64-v8a"
-  api_level: number;
-  api_target: string; // e.g. "android-34"
-  tag: string; // e.g. "google_apis_playstore"
-  installed: boolean;
-  display_name: string;
-  url: string;
-  size_mb: number;
-  checksum: string;
+  ready: boolean; // bundled adb is available
+  tools_ready: boolean; // == ready (kept for compatibility)
+  hypervisor_ok: boolean; // Apple Hypervisor available (VZ needs it)
+  android_kernel_ready: boolean; // the binder-enabled kernel is bundled
+  base_provisioned: boolean; // the shared base rootfs has been built
 }
 
 export interface SetupProgress {
-  component: string; // "emulator" | "platform-tools" | "system-image" | "all"
-  phase: string; // "copying" | "downloading" | "unzipping" | "done" | "error"
+  component: string;
+  phase: string; // "copying" | "done" | "error"
   percent: number;
 }
 

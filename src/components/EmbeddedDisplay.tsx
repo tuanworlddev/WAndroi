@@ -413,7 +413,10 @@ export default function EmbeddedDisplay({
     // thread pool, so sync gestures were intermittently lost.
     const d = downPosRef.current;
     if (p && d) {
-      const durationMs = Math.max(1, Math.round(performance.now() - downTimeRef.current));
+      const durationMs = Math.max(
+        1,
+        Math.round(performance.now() - downTimeRef.current),
+      );
       syncGesture(instanceId, d.x, d.y, p.x, p.y, durationMs).catch(() => {});
     }
   };

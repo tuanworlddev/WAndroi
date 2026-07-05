@@ -7,20 +7,14 @@ import {
   forceStopInstance,
   deleteDevice,
   cloneDeviceBulk,
-  getStorageStats,
   getHostResources,
   hasSnapshot,
-  setGpsLocation,
-  openCamera,
   errorMessage,
   notify,
   type SnapshotStatus,
-  type StorageStats,
 } from "../api";
 import {
-  Camera,
   Copy,
-  MapPin,
   MonitorPlay,
   MoreHorizontal,
   Play,
@@ -33,14 +27,13 @@ import {
 } from "lucide-react";
 import { Card, Button, EmptyState, Spinner } from "../components/ui";
 import StatusDot from "../components/StatusDot";
-import CreateDeviceModal from "../components/CreateDeviceModal";
 import LightweightModal from "../components/LightweightModal";
 import ProxyEditor from "../components/ProxyEditor";
 import ConfirmModal from "../components/ConfirmModal";
 import ScreenTools from "../components/ScreenTools";
 
 function reservedRamEstimateMb(inst: Instance) {
-  return inst.ram_mb + (inst.engine_type === "microvm" ? 256 : 1024);
+  return inst.ram_mb + 256;
 }
 
 function InstanceRow({
@@ -57,7 +50,6 @@ function InstanceRow({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [cloneName, setCloneName] = useState<string | null>(null);
   const [cloneCount, setCloneCount] = useState(1);
-  const [gps, setGps] = useState({ lat: "21.0285", lng: "105.8542" });
   const [snapshot, setSnapshot] = useState<SnapshotStatus | null>(null);
   const selectInstance = useApp((s) => s.selectInstance);
   const setPage = useApp((s) => s.setPage);
@@ -228,65 +220,14 @@ function InstanceRow({
       {inst.status === "running" && (
         <div className="mt-2 ml-5 space-y-2">
           <ScreenTools instanceId={inst.id} />
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="text-gray-400">Sensors:</span>
-            <input
-              className="w-24 rounded border border-gray-200 bg-white px-2 py-1 dark:border-gray-700 dark:bg-gray-900"
-              value={gps.lat}
-              onChange={(e) => setGps({ ...gps, lat: e.target.value })}
-              placeholder="latitude"
-              title="Latitude (-90..90)"
-            />
-            <input
-              className="w-24 rounded border border-gray-200 bg-white px-2 py-1 dark:border-gray-700 dark:bg-gray-900"
-              value={gps.lng}
-              onChange={(e) => setGps({ ...gps, lng: e.target.value })}
-              placeholder="longitude"
-              title="Longitude (-180..180)"
-            />
-            <Button
-              onClick={() => {
-                const lat = parseFloat(gps.lat);
-                const lng = parseFloat(gps.lng);
-                if (Number.isNaN(lat) || Number.isNaN(lng)) {
-                  notify("error", "Enter numeric coordinates");
-                  return;
-                }
-                act(
-                  () => setGpsLocation(inst.id, lat, lng),
-                  `GPS set to ${lat}, ${lng}`,
-                );
-              }}
-              disabled={busy}
-              title="Send a GPS fix to the emulator (emulator-only feature)"
-            >
-              <span className="flex items-center gap-1">
-                <MapPin className="size-3.5" /> Set location
-              </span>
-            </Button>
-            <Button
-              onClick={() => act(() => openCamera(inst.id), "Camera opened")}
-              disabled={busy}
-              title="Opens the camera app (emulator virtual scene)"
-            >
-              <span className="flex items-center gap-1">
-                <Camera className="size-3.5" /> Camera
-              </span>
-            </Button>
-          </div>
         </div>
       )}
 
       {showAdvanced && (
         <div className="mt-2 ml-5 space-y-2 rounded-lg bg-gray-50 p-3 text-xs dark:bg-gray-800/50">
           <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-gray-500">
-            <span>
-              {inst.engine_type === "microvm" ? "Container" : "AVD"}:{" "}
-              {inst.avd_name}
-            </span>
+            <span>Container: {inst.avd_name}</span>
             <span>Serial: {inst.adb_serial ?? "—"}</span>
-            <span>PID: {inst.emulator_pid ?? "—"}</span>
-            <span>Image: {inst.system_image?.split(";")[1] ?? "—"}</span>
           </div>
           <div className="flex gap-2 pt-1">
             {cloneName === null ? (
@@ -424,20 +365,10 @@ function InstanceRow({
 
 export default function Instances() {
   const { instances, sdkStatus } = useApp();
-  const [showCreate, setShowCreate] = useState(false);
   const [showLightweight, setShowLightweight] = useState(false);
   const [showDeleteSelected, setShowDeleteSelected] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
-  const [storage, setStorage] = useState<StorageStats | null>(null);
-
-  const refreshStorage = () =>
-    getStorageStats()
-      .then(setStorage)
-      .catch(() => {});
-  useEffect(() => {
-    refreshStorage();
-  }, [instances.length]);
 
   const selectedInstances = instances.filter((i) => selected.has(i.id));
   const allSelected =
@@ -535,21 +466,7 @@ export default function Instances() {
   return (
     <div className="mx-auto max-w-5xl space-y-4">
       <div className="flex items-center justify-between">
-        <div className="flex items-baseline gap-3">
-          <h1 className="text-lg font-semibold">Instances</h1>
-          {storage && storage.saved_mb > 0 && (
-            <span
-              className="text-xs text-emerald-600"
-              title={`${storage.base_count} shared copy-on-write base image(s); each extra clone reuses a base instead of copying it`}
-            >
-              Copy-on-write saved{" "}
-              {storage.saved_mb >= 1024
-                ? `${(storage.saved_mb / 1024).toFixed(1)} GB`
-                : `${storage.saved_mb} MB`}{" "}
-              of disk
-            </span>
-          )}
-        </div>
+        <h1 className="text-lg font-semibold">Instances</h1>
         <div className="flex gap-2">
           {startableCount > 0 && (
             <Button onClick={bulkStart} disabled={bulkBusy}>
@@ -582,25 +499,13 @@ export default function Instances() {
             </Button>
           )}
           <Button
-            onClick={() => setShowLightweight(true)}
-            title="Lightweight Waydroid Android in a VZ microVM (~1 GB RAM, no Google Play)"
-          >
-            <span className="flex items-center gap-1.5">
-              <Smartphone className="size-3.5" /> New lightweight
-            </span>
-          </Button>
-          <Button
             variant="primary"
-            onClick={() => setShowCreate(true)}
+            onClick={() => setShowLightweight(true)}
             disabled={!sdkStatus?.ready}
-            title={
-              sdkStatus?.ready
-                ? undefined
-                : "The Android runtime is not ready — see Settings"
-            }
+            title="Waydroid Android 13 in a VZ microVM (~1.5 GB RAM, no Google Play)"
           >
             <span className="flex items-center gap-1.5">
-              <Plus className="size-3.5" /> Create device
+              <Plus className="size-3.5" /> New device
             </span>
           </Button>
         </div>
@@ -615,7 +520,7 @@ export default function Instances() {
             action={
               <Button
                 variant="primary"
-                onClick={() => setShowCreate(true)}
+                onClick={() => setShowLightweight(true)}
                 disabled={!sdkStatus?.ready}
               >
                 Create your first device
@@ -647,7 +552,6 @@ export default function Instances() {
         )}
       </Card>
 
-      {showCreate && <CreateDeviceModal onClose={() => setShowCreate(false)} />}
       {showLightweight && (
         <LightweightModal onClose={() => setShowLightweight(false)} />
       )}

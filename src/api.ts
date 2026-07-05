@@ -7,7 +7,6 @@ import type {
   RemoteFile,
   SdkStatus,
   SyncGroup,
-  SystemImage,
 } from "./types";
 import { useApp } from "./store";
 
@@ -50,36 +49,16 @@ export function notify(kind: "success" | "error" | "info", message: string) {
   uiLog(kind === "success" ? "info" : kind, message);
 }
 
-// ---- Internal SDK / first-run setup ----
+// ---- Runtime readiness / first-run setup ----
 
 export const getSdkStatus = () => invoke<SdkStatus>("get_sdk_status");
 
-export const acceptLicenses = () => invoke<void>("accept_licenses");
-
 export const runInternalSetup = () => invoke<SdkStatus>("run_internal_setup");
-
-export const downloadSystemImage = (pkg: string) =>
-  invoke<void>("download_system_image", { package: pkg });
 
 // ---- Instances / devices ----
 
 export const listInstances = () => invoke<Instance[]>("list_instances");
 export const refreshInstances = () => invoke<Instance[]>("refresh_instances");
-export const listSystemImages = () =>
-  invoke<SystemImage[]>("list_system_images");
-
-export interface CreateDeviceRequest {
-  name: string;
-  system_image: string;
-  resolution_width: number;
-  resolution_height: number;
-  dpi: number;
-  ram_mb: number;
-  cpu_cores: number;
-}
-
-export const createDevice = (req: CreateDeviceRequest) =>
-  invoke<Instance>("create_device", { req });
 
 export const startInstance = (id: string) =>
   invoke<Instance>("start_instance", { id });
@@ -94,14 +73,6 @@ export const cloneDevice = (id: string, newName: string) =>
   invoke<Instance>("clone_device", { id, newName });
 export const cloneDeviceBulk = (id: string, newName: string, count: number) =>
   invoke<Instance[]>("clone_device_bulk", { id, newName, count });
-
-export interface StorageStats {
-  avd_total_mb: number;
-  base_images_mb: number;
-  base_count: number;
-  saved_mb: number;
-}
-export const getStorageStats = () => invoke<StorageStats>("get_storage_stats");
 
 // Fast suspend/resume snapshots (Lightweight instances only).
 export interface SnapshotStatus {
@@ -118,9 +89,6 @@ export const restoreInstanceSnapshot = (id: string) =>
   invoke<Instance>("restore_instance_snapshot", { id });
 export const deleteSnapshot = (id: string) =>
   invoke<void>("delete_snapshot", { id });
-
-export const getAvdConfig = (id: string) =>
-  invoke<Record<string, string>>("get_avd_config", { id });
 
 export interface HostResources {
   total_ram_mb: number;
@@ -151,8 +119,6 @@ export const adb = {
     invoke<string | null>("adb_app_version", { instanceId, package: pkg }),
   launch: (instanceId: string, pkg: string) =>
     invoke<void>("adb_launch_package", { instanceId, package: pkg }),
-  openPlayStore: (instanceId: string) =>
-    invoke<void>("adb_open_play_store", { instanceId }),
   pushFile: (instanceId: string, hostPath: string, remotePath: string) =>
     invoke<void>("adb_push_file", { instanceId, hostPath, remotePath }),
   pullFile: (instanceId: string, remotePath: string, hostPath: string) =>
@@ -367,20 +333,3 @@ export const getDeviceRotation = (instanceId: string) =>
 /** Open (or focus) a floating always-on-top window streaming this device. */
 export const openDisplayWindow = (instanceId: string, name: string) =>
   invoke<void>("open_display_window", { instanceId, name });
-
-// ---- V1.3 device extras ----
-
-export const setGpsLocation = (
-  instanceId: string,
-  latitude: number,
-  longitude: number,
-) => invoke<void>("set_gps_location", { instanceId, latitude, longitude });
-
-export const openCamera = (instanceId: string) =>
-  invoke<void>("open_camera", { instanceId });
-
-export const configureNotificationMirroring = (
-  enabled: boolean,
-  intervalSecs: number,
-) =>
-  invoke<void>("configure_notification_mirroring", { enabled, intervalSecs });
