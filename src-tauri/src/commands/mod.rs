@@ -1,5 +1,6 @@
 pub mod adb;
 pub mod devices;
+pub mod farm;
 pub mod host;
 pub mod instances;
 pub mod keymaps;

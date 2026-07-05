@@ -1,6 +1,7 @@
 // Shared types mirroring the Rust structs exposed via Tauri commands.
 
-export type InstanceStatus = "stopped" | "booting" | "running" | "error";
+export type InstanceStatus =
+  "stopped" | "booting" | "running" | "error" | "parked";
 
 // "microvm" on all current devices; "qemu" only survives on legacy rows from
 // pre-0.4 databases (the Standard emulator engine was removed).

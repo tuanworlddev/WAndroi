@@ -9,9 +9,11 @@ import {
   cloneDeviceBulk,
   getHostResources,
   hasSnapshot,
+  getFarmTiers,
   errorMessage,
   notify,
   type SnapshotStatus,
+  type FarmTier,
 } from "../api";
 import {
   Copy,
@@ -36,12 +38,54 @@ function reservedRamEstimateMb(inst: Instance) {
   return inst.ram_mb + 256;
 }
 
+function FarmBadge({
+  status,
+  tier,
+}: {
+  status: Instance["status"];
+  tier?: FarmTier;
+}) {
+  // Parked instances read from status; running instances from the live tier.
+  const kind = status === "parked" ? "parked" : tier;
+  if (kind === "parked")
+    return (
+      <span
+        className="flex items-center gap-1 rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:bg-sky-950 dark:text-sky-300"
+        title="Ngủ đông — đã snapshot, giải phóng RAM; đánh thức trong <1 giây"
+      >
+        ❄️ Parked
+      </span>
+    );
+  if (status !== "running") return null;
+  if (kind === "active")
+    return (
+      <span
+        className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+        title="Đang hiển thị hoặc có thao tác gần đây — không bị tự ngủ đông"
+      >
+        Active
+      </span>
+    );
+  if (kind === "idle")
+    return (
+      <span
+        className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-950 dark:text-amber-300"
+        title="Đang chạy, không tương tác — có thể bị tự ngủ đông khi thiếu RAM"
+      >
+        Idle
+      </span>
+    );
+  return null;
+}
+
 function InstanceRow({
   inst,
+  tier,
   checked,
   onToggle,
 }: {
   inst: Instance;
+  tier?: FarmTier;
   checked: boolean;
   onToggle: () => void;
 }) {
@@ -115,6 +159,7 @@ function InstanceRow({
                 <Smartphone className="size-2.5" /> Lightweight
               </span>
             )}
+            <FarmBadge status={inst.status} tier={tier} />
             {inst.status === "booting" && (
               <span className="flex items-center gap-1.5 text-xs font-normal text-amber-500">
                 <Spinner className="size-3" /> Booting Android…
@@ -153,13 +198,16 @@ function InstanceRow({
         </div>
 
         <div className="flex items-center gap-1.5">
-          {inst.status === "stopped" || inst.status === "error" ? (
+          {inst.status === "stopped" ||
+          inst.status === "error" ||
+          inst.status === "parked" ? (
             <Button variant="primary" onClick={start} disabled={busy}>
               {busy ? (
                 <Spinner />
               ) : (
                 <span className="flex items-center gap-1.5">
-                  <Play className="size-3.5" /> Start
+                  <Play className="size-3.5" />{" "}
+                  {inst.status === "parked" ? "Wake" : "Start"}
                 </span>
               )}
             </Button>
@@ -365,10 +413,29 @@ function InstanceRow({
 
 export default function Instances() {
   const { instances, sdkStatus } = useApp();
+  const [tiers, setTiers] = useState<Map<string, FarmTier>>(new Map());
   const [showLightweight, setShowLightweight] = useState(false);
   const [showDeleteSelected, setShowDeleteSelected] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
+
+  // Poll farm tiers (active/idle/parked) for the status badges. Cheap; only
+  // meaningful when auto-management is on, but harmless otherwise.
+  useEffect(() => {
+    let alive = true;
+    const load = () =>
+      getFarmTiers()
+        .then((pairs) => {
+          if (alive) setTiers(new Map(pairs));
+        })
+        .catch(() => {});
+    load();
+    const t = setInterval(load, 5000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, []);
 
   const selectedInstances = instances.filter((i) => selected.has(i.id));
   const allSelected =
@@ -543,6 +610,7 @@ export default function Instances() {
                 <InstanceRow
                   key={inst.id}
                   inst={inst}
+                  tier={tiers.get(inst.id)}
                   checked={selected.has(inst.id)}
                   onToggle={() => toggle(inst.id)}
                 />

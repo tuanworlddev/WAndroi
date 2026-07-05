@@ -116,16 +116,20 @@ fn sys_stats() -> SysStats {
         .and_then(|o| {
             let t = String::from_utf8_lossy(&o.stdout).into_owned();
             // "total = 0.00M  used = 0.00M  free = 0.00M"
-            t.split("used =").nth(1)?.split_whitespace().next().map(|v| {
-                let v = v.trim();
-                let (num, unit) = v.split_at(v.len() - 1);
-                let n: f64 = num.parse().unwrap_or(0.0);
-                match unit {
-                    "G" => n * 1024.0,
-                    "K" => n / 1024.0,
-                    _ => n,
-                }
-            })
+            t.split("used =")
+                .nth(1)?
+                .split_whitespace()
+                .next()
+                .map(|v| {
+                    let v = v.trim();
+                    let (num, unit) = v.split_at(v.len() - 1);
+                    let n: f64 = num.parse().unwrap_or(0.0);
+                    match unit {
+                        "G" => n * 1024.0,
+                        "K" => n / 1024.0,
+                        _ => n,
+                    }
+                })
         })
         .unwrap_or(0.0);
     let compressor_mb = Command::new("/usr/bin/vm_stat")
@@ -300,7 +304,8 @@ fn boot_lab_with(id: &str, mb: u64, cmdline_extra: &str) -> Result<LabVm, String
     let dir = microvm::microvm_dir().join(id);
     let _ = std::fs::remove_dir_all(&dir);
     container_android::clone_base_rootfs(id).map_err(|e| format!("clone: {e}"))?;
-    let initrd = container_android::build_android_initrd(&dir).map_err(|e| format!("initrd: {e}"))?;
+    let initrd =
+        container_android::build_android_initrd(&dir).map_err(|e| format!("initrd: {e}"))?;
     let mut cfg = microvm::VmConfig::android(id, mb).map_err(|e| format!("cfg: {e}"))?;
     cfg.initrd = initrd;
     cfg.rootfs = Some(dir.join("android-rootfs.img"));
@@ -520,7 +525,10 @@ fn cmd_floor(mb: u64, trim: bool, balloon_mb: u64) {
     );
     println!("=== FLOOR {mb} MB (trim={trim}, balloon_presave={balloon_mb}) — instance {id} ===");
     let s0 = sys_stats();
-    println!("[sys] before: free {}% swap {:.0}MB", s0.free_pct, s0.swap_used_mb);
+    println!(
+        "[sys] before: free {}% swap {:.0}MB",
+        s0.free_pct, s0.swap_used_mb
+    );
 
     let t0 = Instant::now();
     let mut lab = match boot_lab(&id, mb) {
@@ -539,7 +547,10 @@ fn cmd_floor(mb: u64, trim: bool, balloon_mb: u64) {
         .find_map(microvm::parse_marker_ip)
         .unwrap();
     let zram = console_text.contains("ZRAM_ON");
-    println!("[{id}] booted in {boot_s:.1}s ep={ep} zram={zram} xpc={:?}", lab.xpc);
+    println!(
+        "[{id}] booted in {boot_s:.1}s ep={ep} zram={zram} xpc={:?}",
+        lab.xpc
+    );
 
     println!("[{id}] settling 60 s…");
     std::thread::sleep(Duration::from_secs(60));
@@ -851,7 +862,10 @@ fn cmd_ladder(n: usize, mb: u64, batch: usize, trim: bool, soak_secs: u64) {
                         });
                     }
                     Err(e) => {
-                        failures.lock().unwrap().push(format!("{id}: retry save {e}"));
+                        failures
+                            .lock()
+                            .unwrap()
+                            .push(format!("{id}: retry save {e}"));
                         lab.teardown();
                     }
                 }
@@ -1067,7 +1081,10 @@ fn cmd_ladder(n: usize, mb: u64, batch: usize, trim: bool, soak_secs: u64) {
     }
     std::thread::sleep(Duration::from_secs(2));
     let (_, g) = governor();
-    println!("[sys] after teardown: {g} · disk free {:.0} GB", disk_free_gb());
+    println!(
+        "[sys] after teardown: {g} · disk free {:.0} GB",
+        disk_free_gb()
+    );
 }
 
 fn disk_free_gb() -> f64 {

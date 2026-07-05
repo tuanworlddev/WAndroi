@@ -80,6 +80,21 @@ pub async fn start_instance(app: AppHandle, id: String) -> Result<Instance> {
         if inst.status == "running" || inst.status == "booting" {
             return Ok(inst);
         }
+        // Waking a parked instance (auto farm management): the host must be able
+        // to take it. When auto-management is on, refuse with a friendly message
+        // rather than thrashing; a manual start of a stopped instance is not
+        // gated (the user is explicitly asking for it).
+        if inst.status == "parked"
+            && crate::core::background_loop::is_enabled()
+            && !crate::core::background_loop::can_wake()
+        {
+            return Err(Error::Other(
+                "Không đủ RAM để đánh thức máy này. Hãy dừng bớt instance khác.".into(),
+            ));
+        }
+        // Any start is an interaction — keep it Active so the loop won't
+        // immediately re-park what the user just asked for.
+        crate::core::background_loop::mark_interaction(&id);
 
         // Lightweight (microVM) instances boot Waydroid Android in a VZ Linux
         // VM; container_android::start also connects the host adb. It blocks

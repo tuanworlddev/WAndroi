@@ -50,6 +50,9 @@ pub async fn open_display_window(
     name: String,
 ) -> Result<()> {
     use tauri::Manager;
+    // Opening a display is a foreground interaction — keep the instance Active
+    // so auto farm management never parks a device the user is looking at.
+    crate::core::background_loop::mark_interaction(&instance_id);
     // Window labels only allow [a-zA-Z0-9-/:_]; instance ids are UUID-ish but
     // sanitize anyway so a odd id can't make the label invalid.
     let safe: String = instance_id

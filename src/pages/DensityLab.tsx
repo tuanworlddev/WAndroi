@@ -9,10 +9,13 @@ import {
   microvmHostFreeMb,
   microvmAndroidAvailable,
   getDensityStatus,
+  getFarmStatus,
+  setFarmToggle,
   errorMessage,
   notify,
   type VmStatus,
   type DensityStatus,
+  type FarmStatus,
 } from "../api";
 import { Card, Button, EmptyState, Spinner } from "../components/ui";
 
@@ -27,6 +30,7 @@ export default function DensityLab() {
   const [vms, setVms] = useState<VmStatus[]>([]);
   const [freeMb, setFreeMb] = useState<number | null>(null);
   const [density, setDensity] = useState<DensityStatus | null>(null);
+  const [farm, setFarm] = useState<FarmStatus | null>(null);
   const [ram, setRam] = useState(768);
   const [busy, setBusy] = useState(false);
   const [androidAvailable, setAndroidAvailable] = useState(false);
@@ -41,6 +45,18 @@ export default function DensityLab() {
     getDensityStatus()
       .then(setDensity)
       .catch(() => {});
+    getFarmStatus()
+      .then(setFarm)
+      .catch(() => {});
+  };
+
+  const toggleFarm = async (on: boolean) => {
+    try {
+      await setFarmToggle(on);
+      refresh();
+    } catch (e) {
+      notify("error", errorMessage(e));
+    }
   };
 
   useEffect(() => {
@@ -125,6 +141,48 @@ export default function DensityLab() {
       </div>
 
       <Card>
+        <div className="flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-sm font-medium">
+              Tự động điều phối
+              {farm?.enabled && (
+                <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
+                  ĐANG BẬT
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+              WAndroid sẽ tự động "ngủ đông" các máy không dùng đến để tiết kiệm
+              RAM và đánh thức chúng ngay lập tức khi bạn cần.
+            </p>
+            {farm?.enabled && (
+              <p className="mt-1 text-xs text-gray-400">
+                {farm.active_count} active · {farm.idle_count} idle ·{" "}
+                {farm.parked_count} ❄️ parked · RAM đã dùng{" "}
+                {farm.memory_pressure}%
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!!farm?.enabled}
+            onClick={() => toggleFarm(!farm?.enabled)}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+              farm?.enabled ? "bg-emerald-500" : "bg-gray-300 dark:bg-gray-600"
+            }`}
+            title="Bật/tắt tự động ngủ đông máy nhàn rỗi khi thiếu RAM"
+          >
+            <span
+              className={`inline-block size-4 transform rounded-full bg-white transition-transform ${
+                farm?.enabled ? "translate-x-6" : "translate-x-1"
+              }`}
+            />
+          </button>
+        </div>
+      </Card>
+
+      <Card>
         <div className="flex items-start gap-3 text-sm">
           <Zap className="mt-0.5 size-4 shrink-0 text-emerald-500" />
           <div className="text-gray-600 dark:text-gray-300">
@@ -151,9 +209,7 @@ export default function DensityLab() {
               >
                 {[768, 1024, 2048].map((m) => (
                   <option key={m} value={m}>
-                    {m === 768
-                      ? "768 MB (Density)"
-                      : `${m / 1024} GB`}
+                    {m === 768 ? "768 MB (Density)" : `${m / 1024} GB`}
                   </option>
                 ))}
               </select>

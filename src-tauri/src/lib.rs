@@ -15,6 +15,12 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::new())
+        .setup(|app| {
+            // Start the opt-in auto farm-management loop (no-ops until the user
+            // toggles it on). Parks idle instances under memory pressure.
+            commands::farm::start_farm_loop(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::sdk::get_sdk_status,
             commands::sdk::run_internal_setup,
@@ -94,6 +100,10 @@ pub fn run() {
             commands::sync::sync_machine_count,
             commands::proxy::set_instance_proxy,
             commands::proxy::get_instance_proxy,
+            commands::farm::set_farm_toggle,
+            commands::farm::get_farm_status,
+            commands::farm::get_farm_tiers,
+            commands::farm::mark_instance_interaction,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

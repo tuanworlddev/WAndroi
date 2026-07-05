@@ -11,6 +11,9 @@ where
     T: Send + 'static,
     F: FnOnce(&crate::core::adb::Adb, &str) -> Result<T> + Send + 'static,
 {
+    // A foreground adb op (install, launch, push, shell…) is an interaction —
+    // keep the instance Active so auto farm management won't park it mid-use.
+    crate::core::background_loop::mark_interaction(&instance_id);
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let serial = state.serial_of(&instance_id)?;

@@ -121,6 +121,31 @@ export interface DensityStatus {
 export const getDensityStatus = () =>
   invoke<DensityStatus>("get_density_status");
 
+// Auto Farm Management: opt-in background loop that parks idle instances under
+// memory pressure and wakes them on demand. See core/background_loop.rs.
+export type FarmTier = "active" | "idle" | "parked";
+
+export interface FarmStatus {
+  enabled: boolean;
+  active_count: number;
+  idle_count: number;
+  parked_count: number;
+  memory_pressure: number; // host used %
+  free_pct: number;
+}
+
+export const setFarmToggle = (enabled: boolean) =>
+  invoke<void>("set_farm_toggle", { enabled });
+
+export const getFarmStatus = () => invoke<FarmStatus>("get_farm_status");
+
+// Returns [instanceId, tier] pairs for badging.
+export const getFarmTiers = () =>
+  invoke<[string, FarmTier][]>("get_farm_tiers");
+
+export const markInstanceInteraction = (id: string) =>
+  invoke<void>("mark_instance_interaction", { id });
+
 // ---- Settings ----
 
 export const getSettings = () => invoke<Record<string, string>>("get_settings");

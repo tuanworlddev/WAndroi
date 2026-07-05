@@ -23,6 +23,9 @@ use std::time::{Duration, Instant};
 use wandroid_lib::core_api::sync_manager::{self, InputEvent};
 use wandroid_lib::core_api::{container_android, microvm, paths, provisioning};
 
+/// serial -> (last_seen, max_concurrent, samples)
+type Activity = Arc<Mutex<HashMap<String, (Instant, usize, usize)>>>;
+
 const N: usize = 6;
 const GESTURES: usize = 15;
 const HOLD_MS: u64 = 300;
@@ -197,8 +200,7 @@ fn main() {
 
     // Sampler: poll host ps every 100ms, track per-serial replay activity.
     let stop = Arc::new(AtomicBool::new(false));
-    let activity: Arc<Mutex<HashMap<String, (Instant, usize, usize)>>> =
-        Arc::new(Mutex::new(HashMap::new())); // serial -> (last_seen, max_concurrent, samples)
+    let activity: Activity = Arc::new(Mutex::new(HashMap::new()));
     let sampler = {
         let stop = stop.clone();
         let activity = activity.clone();

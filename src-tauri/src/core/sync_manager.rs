@@ -280,12 +280,7 @@ where
     if !is_active_master(instance_id) {
         return;
     }
-    let argv = vec![
-        "input".into(),
-        "tap".into(),
-        x.to_string(),
-        y.to_string(),
-    ];
+    let argv = vec!["input".into(), "tap".into(), x.to_string(), y.to_string()];
     dispatch_argv(instance_id, &argv, resolve);
 }
 

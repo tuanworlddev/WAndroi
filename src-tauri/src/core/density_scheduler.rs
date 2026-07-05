@@ -346,10 +346,26 @@ mod tests {
         let m = mem(300, 90, 0);
         assert_eq!(hot_set_capacity(&m, &p), 3);
         let insts = vec![
-            InstanceState { id: "a".into(), tier: Tier::LiveIdle, idle_secs: 10 },
-            InstanceState { id: "b".into(), tier: Tier::LiveIdle, idle_secs: 300 }, // coldest
-            InstanceState { id: "c".into(), tier: Tier::LiveIdle, idle_secs: 50 },
-            InstanceState { id: "d".into(), tier: Tier::LiveIdle, idle_secs: 120 },
+            InstanceState {
+                id: "a".into(),
+                tier: Tier::LiveIdle,
+                idle_secs: 10,
+            },
+            InstanceState {
+                id: "b".into(),
+                tier: Tier::LiveIdle,
+                idle_secs: 300,
+            }, // coldest
+            InstanceState {
+                id: "c".into(),
+                tier: Tier::LiveIdle,
+                idle_secs: 50,
+            },
+            InstanceState {
+                id: "d".into(),
+                tier: Tier::LiveIdle,
+                idle_secs: 120,
+            },
         ];
         let plan = plan(&insts, &m, &p);
         // 4 idle, capacity 3 → park the coldest 1 (b).
@@ -366,10 +382,26 @@ mod tests {
         };
         let m = mem(200, 90, 0); // capacity 2
         let insts = vec![
-            InstanceState { id: "act1".into(), tier: Tier::Active, idle_secs: 0 },
-            InstanceState { id: "act2".into(), tier: Tier::Active, idle_secs: 0 },
-            InstanceState { id: "act3".into(), tier: Tier::Active, idle_secs: 0 },
-            InstanceState { id: "idle".into(), tier: Tier::LiveIdle, idle_secs: 5 },
+            InstanceState {
+                id: "act1".into(),
+                tier: Tier::Active,
+                idle_secs: 0,
+            },
+            InstanceState {
+                id: "act2".into(),
+                tier: Tier::Active,
+                idle_secs: 0,
+            },
+            InstanceState {
+                id: "act3".into(),
+                tier: Tier::Active,
+                idle_secs: 0,
+            },
+            InstanceState {
+                id: "idle".into(),
+                tier: Tier::LiveIdle,
+                idle_secs: 5,
+            },
         ];
         let plan = plan(&insts, &m, &p);
         // 3 Active already exceed capacity 2; idle budget saturates to 0, so the
@@ -384,8 +416,16 @@ mod tests {
         let p = DensityPolicy::default();
         let m = mem(24_576, 90, 0); // capacity 87
         let insts = vec![
-            InstanceState { id: "a".into(), tier: Tier::LiveIdle, idle_secs: 999 },
-            InstanceState { id: "b".into(), tier: Tier::Active, idle_secs: 0 },
+            InstanceState {
+                id: "a".into(),
+                tier: Tier::LiveIdle,
+                idle_secs: 999,
+            },
+            InstanceState {
+                id: "b".into(),
+                tier: Tier::Active,
+                idle_secs: 0,
+            },
         ];
         assert!(plan(&insts, &m, &p).park.is_empty());
     }
