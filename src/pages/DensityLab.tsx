@@ -8,9 +8,11 @@ import {
   microvmStop,
   microvmHostFreeMb,
   microvmAndroidAvailable,
+  getDensityStatus,
   errorMessage,
   notify,
   type VmStatus,
+  type DensityStatus,
 } from "../api";
 import { Card, Button, EmptyState, Spinner } from "../components/ui";
 
@@ -24,7 +26,8 @@ export default function DensityLab() {
   const [available, setAvailable] = useState<boolean | null>(null);
   const [vms, setVms] = useState<VmStatus[]>([]);
   const [freeMb, setFreeMb] = useState<number | null>(null);
-  const [ram, setRam] = useState(1024);
+  const [density, setDensity] = useState<DensityStatus | null>(null);
+  const [ram, setRam] = useState(768);
   const [busy, setBusy] = useState(false);
   const [androidAvailable, setAndroidAvailable] = useState(false);
 
@@ -34,6 +37,9 @@ export default function DensityLab() {
       .catch(() => {});
     microvmHostFreeMb()
       .then(setFreeMb)
+      .catch(() => {});
+    getDensityStatus()
+      .then(setDensity)
       .catch(() => {});
   };
 
@@ -54,9 +60,14 @@ export default function DensityLab() {
   }, []);
 
   const running = vms.filter((v) => v.running);
-  // Rough capacity estimate: ~0.25 GB per VM.
+  // Capacity from the density_scheduler engine (RAM budget ÷ measured real
+  // per-VM cost, governor-gated); falls back to a rough guess pre-load.
   const canFitMore =
-    freeMb != null ? Math.max(0, Math.floor((freeMb - 500) / 256)) : null;
+    density != null
+      ? Math.max(0, density.capacity - density.live)
+      : freeMb != null
+        ? Math.max(0, Math.floor((freeMb - 500) / 256))
+        : null;
 
   const startOne = async () => {
     setBusy(true);
@@ -102,7 +113,13 @@ export default function DensityLab() {
         {freeMb != null && (
           <span className="text-xs text-gray-400">
             {(freeMb / 1024).toFixed(1)} GB free
-            {canFitMore != null ? ` · room for ~${canFitMore} more` : ""}
+            {density != null
+              ? ` · ${density.live}/${density.capacity} live${
+                  density.can_promote ? "" : " · paused (pressure)"
+                }`
+              : canFitMore != null
+                ? ` · room for ~${canFitMore} more`
+                : ""}
           </span>
         )}
       </div>
@@ -132,9 +149,11 @@ export default function DensityLab() {
                 value={ram}
                 onChange={(e) => setRam(Number(e.target.value))}
               >
-                {[512, 1024, 2048].map((m) => (
+                {[768, 1024, 2048].map((m) => (
                   <option key={m} value={m}>
-                    {m >= 1024 ? `${m / 1024} GB` : `${m} MB`}
+                    {m === 768
+                      ? "768 MB (Density)"
+                      : `${m / 1024} GB`}
                   </option>
                 ))}
               </select>

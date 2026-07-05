@@ -278,7 +278,7 @@ fn wait_boot_completed(ep: &str, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     let mut tries = 0u32;
     while Instant::now() < deadline {
-        if tries % 4 == 0 {
+        if tries.is_multiple_of(4) {
             let _ = adb(&["connect", ep]);
         }
         let (ok, out) = adb(&["-s", ep, "shell", "getprop", "sys.boot_completed"]);
@@ -339,7 +339,8 @@ fn boot_lab_with(id: &str, mb: u64, cmdline_extra: &str) -> Result<LabVm, String
             break;
         }
     }
-    fast_boot::wait_console_marker(&console, "=== START_DONE ===", Duration::from_secs(420))
+    // 540 s: first boots under N-way contention run well past the solo 45 s.
+    fast_boot::wait_console_marker(&console, "=== START_DONE ===", Duration::from_secs(540))
         .map_err(|e| {
             lab.kill();
             format!("boot: {e}")
@@ -350,7 +351,7 @@ fn boot_lab_with(id: &str, mb: u64, cmdline_extra: &str) -> Result<LabVm, String
         .rev()
         .find_map(microvm::parse_marker_ip)
         .ok_or("no GUEST_IP in console")?;
-    lab.endpoint = attach_adb(&lab, &ip, Duration::from_secs(60));
+    lab.endpoint = attach_adb(&lab, &ip, Duration::from_secs(90));
     if lab.endpoint.is_none() {
         lab.kill();
         return Err("adb did not attach".into());
@@ -511,9 +512,13 @@ fn guest_meminfo(ep: &str) -> String {
 
 // ---------------------------------------------------------------- floor
 
-fn cmd_floor(mb: u64, trim: bool) {
-    let id = format!("rdl-floor-{mb}{}", if trim { "-trim" } else { "" });
-    println!("=== FLOOR {mb} MB (trim={trim}) — instance {id} ===");
+fn cmd_floor(mb: u64, trim: bool, balloon_mb: u64) {
+    let id = format!(
+        "rdl-floor-{mb}{}{}",
+        if trim { "-trim" } else { "" },
+        if balloon_mb > 0 { "-bal" } else { "" }
+    );
+    println!("=== FLOOR {mb} MB (trim={trim}, balloon_presave={balloon_mb}) — instance {id} ===");
     let s0 = sys_stats();
     println!("[sys] before: free {}% swap {:.0}MB", s0.free_pct, s0.swap_used_mb);
 
@@ -553,6 +558,22 @@ fn cmd_floor(mb: u64, trim: bool) {
         String::new()
     };
 
+    // Balloon-launder hypothesis: inflating the balloon before the save turns
+    // guest page-cache into guest-free pages, which VZ omits from the state
+    // file — and (to verify) may not re-materialize on restore.
+    if balloon_mb > 0 {
+        match fast_boot::ctl(&lab.ctl, &format!("balloon {balloon_mb}")) {
+            Ok(_) => {
+                println!("[{id}] balloon → {balloon_mb} MB, settling 25 s…");
+                std::thread::sleep(Duration::from_secs(25));
+                let fp = lab.footprint();
+                let mem = guest_meminfo(&ep);
+                println!("[{id}] ballooned: footprint {fp:.0} MB · guest {mem}");
+            }
+            Err(e) => println!("[{id}] balloon FAILED: {e}"),
+        }
+    }
+
     // ---- cycle 1: save → kill → restore, watch footprint re-inflate --------
     let (state1_mb, save1_ms) = match save_and_kill(&mut lab, &guest_ip) {
         Ok(v) => v,
@@ -585,6 +606,15 @@ fn cmd_floor(mb: u64, trim: bool) {
     println!(
         "[{id}] RESTORED in {restore1_ms} ms: fp +10s {fp_p10:.0} · +60s {fp_p60:.0} · +180s {fp_p180:.0} · after-poke {fp_poke:.0} MB · settings {settings_restored:.0} ms"
     );
+
+    // Deflate after the laundered restore: give the guest its RAM back and see
+    // whether footprint stays low (grows only with actual use) or snaps to alloc.
+    if balloon_mb > 0 {
+        let _ = fast_boot::ctl(&lab.ctl, &format!("balloon {mb}"));
+        std::thread::sleep(Duration::from_secs(15));
+        let fp = lab.footprint();
+        println!("[{id}] deflated back to {mb}: footprint {fp:.0} MB");
+    }
 
     // ---- cycle 2: no trim — does compaction stay effective? -----------------
     let (state2_mb, _) = match save_and_kill(&mut lab, &guest_ip) {
@@ -632,7 +662,7 @@ fn cmd_probe(mb: u64, cmdline_extra: &str) {
     let stop_file = PathBuf::from("/tmp/rdl-probe-stop");
     let _ = std::fs::remove_file(&stop_file);
     println!("=== PROBE {mb} MB (cmdline+ \"{cmdline_extra}\") ===");
-    let mut lab = match boot_lab_with(&id, mb, cmdline_extra) {
+    let lab = match boot_lab_with(&id, mb, cmdline_extra) {
         Ok(l) => l,
         Err(e) => {
             println!("PROBE FAIL boot: {e}");
@@ -668,9 +698,36 @@ struct Prepped {
     boot_s: f64,
 }
 
+/// Σfootprint of EVERY VZ process (XPC guests + wandroid-vz helpers). The
+/// per-lab set-difference attribution races under parallel restores (each lab
+/// claims all concurrently-appearing XPCs) — the global sweep is the correct
+/// total; per-VM = total / live.
+fn global_vz_footprint() -> (usize, f64) {
+    let out = Command::new("/bin/ps")
+        .args(["-axo", "pid=,comm="])
+        .output()
+        .expect("ps");
+    let pids: Vec<u32> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let mut it = l.split_whitespace();
+            let pid: u32 = it.next()?.parse().ok()?;
+            let comm = it.collect::<Vec<_>>().join(" ");
+            (comm.contains("com.apple.Virtualization.VirtualMachine")
+                || comm.ends_with("wandroid-vz"))
+            .then_some(pid)
+        })
+        .collect();
+    let total = pids.iter().map(|&p| footprint_mb(p)).sum();
+    (pids.len(), total)
+}
+
+/// Probe-calibrated: free% 36 = heavily loaded but healthy (17 GB ballast);
+/// the fatal spike killed a VM only when allocation outran the compressor.
+/// Stop scaling well before that: free% < 30 or swap > 10 GB.
 fn governor() -> (bool, String) {
     let s = sys_stats();
-    let ok = s.free_pct >= 10 && s.swap_used_mb < 12_288.0;
+    let ok = s.free_pct >= 30 && s.swap_used_mb < 10_240.0;
     (
         ok,
         format!(
@@ -749,6 +806,63 @@ fn cmd_ladder(n: usize, mb: u64, batch: usize, trim: bool, soak_secs: u64) {
             let _ = h.join();
         }
     }
+    // Serial retry pass: contention-induced boot failures almost always succeed
+    // on a quiet second attempt (same pattern as the product's 3-attempt loop).
+    let retry_ids: Vec<String> = {
+        let mut f = failures.lock().unwrap();
+        let ids = f
+            .iter()
+            .filter_map(|s| s.split(':').next().map(str::to_string))
+            .collect();
+        f.clear();
+        ids
+    };
+    for id in retry_ids {
+        let (ok, g) = governor();
+        if !ok {
+            println!("[prep-retry] GOVERNOR STOP — {g}");
+            break;
+        }
+        println!("[prep-retry] {id}…");
+        let _ = std::fs::remove_dir_all(microvm::microvm_dir().join(&id));
+        let t = Instant::now();
+        match boot_lab(&id, mb) {
+            Ok(mut lab) => {
+                let boot_s = t.elapsed().as_secs_f64();
+                let console = read_lossy(&lab.console);
+                let guest_ip = console
+                    .lines()
+                    .rev()
+                    .find_map(microvm::parse_marker_ip)
+                    .unwrap_or_default();
+                std::thread::sleep(Duration::from_secs(20));
+                if trim {
+                    let ep = lab.endpoint.clone().unwrap();
+                    let _ = trim_guest(&ep);
+                }
+                match save_and_kill(&mut lab, &guest_ip) {
+                    Ok((state_mb, _)) => {
+                        println!("[prep-retry] {id}: boot {boot_s:.0}s state {state_mb:.0} MB");
+                        prepped.lock().unwrap().push(Prepped {
+                            id,
+                            guest_ip,
+                            state_mb,
+                            boot_s,
+                        });
+                    }
+                    Err(e) => {
+                        failures.lock().unwrap().push(format!("{id}: retry save {e}"));
+                        lab.teardown();
+                    }
+                }
+            }
+            Err(e) => {
+                failures.lock().unwrap().push(format!("{id}: retry {e}"));
+                let _ = std::fs::remove_dir_all(microvm::microvm_dir().join(&id));
+            }
+        }
+    }
+
     let (n_prepped, avg_boot, avg_state) = {
         let p = prepped.lock().unwrap();
         let n = p.len();
@@ -832,13 +946,24 @@ fn cmd_ladder(n: usize, mb: u64, batch: usize, trim: bool, soak_secs: u64) {
             let _ = h.join();
         }
         restored = labs.lock().unwrap().len();
-        let fp: f64 = labs.lock().unwrap().iter().map(|l| l.footprint()).sum();
+        let (nproc, fp) = global_vz_footprint();
         let (_, g) = governor();
         println!(
-            "[rung] {restored} live · Σfootprint {:.1} GB ({:.0} MB/vm) · {g}",
+            "[rung] {restored} live ({nproc} VZ procs) · Σfootprint {:.1} GB ({:.0} MB/vm) · {g}",
             fp / 1024.0,
             fp / restored.max(1) as f64
         );
+        // Let the compressor absorb the wave's eager-materialized pages before
+        // the next one — the restore burst is the jetsam risk, not steady state
+        // (measured: a wave of 10 spikes compressor ~9 GB, recovers in ~60 s).
+        // Wait for free% to climb back over 45 (cap 40 s) instead of a fixed nap.
+        let settle_deadline = Instant::now() + Duration::from_secs(40);
+        loop {
+            std::thread::sleep(Duration::from_secs(5));
+            if sys_stats().free_pct >= 45 || Instant::now() > settle_deadline {
+                break;
+            }
+        }
     }
     println!(
         "[restore] {} live in {:.0}s total",
@@ -856,7 +981,7 @@ fn cmd_ladder(n: usize, mb: u64, batch: usize, trim: bool, soak_secs: u64) {
             std::thread::sleep(Duration::from_secs(60.min(soak_secs)));
             minute += 1;
             let l = labs.lock().unwrap();
-            let fp: f64 = l.iter().map(|x| x.footprint()).sum();
+            let (_, fp) = global_vz_footprint();
             let (_, g) = governor();
             println!(
                 "[soak+{minute}m] Σfootprint {:.1} GB ({:.0} MB/vm) · {g}",
@@ -900,7 +1025,7 @@ fn cmd_ladder(n: usize, mb: u64, batch: usize, trim: bool, soak_secs: u64) {
             let _ = h.join();
         }
         let l = labs.lock().unwrap();
-        let fp: f64 = l.iter().map(|x| x.footprint()).sum();
+        let (_, fp) = global_vz_footprint();
         let (_, g) = governor();
         println!(
             "RESULT ladder n={n} mb={mb} trim={trim} prepped={n_prepped} live={} sum_fp_gb={:.1} fp_per_vm={:.0} {g}",
@@ -981,8 +1106,8 @@ fn main() {
             let mb: u64 = args
                 .get(2)
                 .and_then(|s| s.parse().ok())
-                .expect("floor <mb> [--trim]");
-            cmd_floor(mb, flag("--trim"));
+                .expect("floor <mb> [--trim] [--balloon <mb>]");
+            cmd_floor(mb, flag("--trim"), opt("--balloon", 0));
         }
         "probe" => {
             let mb: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1024);

@@ -81,12 +81,15 @@ fn footprint_mb(pid: u32) -> f64 {
         .ok();
     out.and_then(|o| {
         let t = String::from_utf8_lossy(&o.stdout).into_owned();
-        t.split("Footprint:")
-            .nth(1)?
-            .split_whitespace()
-            .next()?
-            .parse::<f64>()
-            .ok()
+        let mut it = t.split("Footprint:").nth(1)?.split_whitespace();
+        let v: f64 = it.next()?.parse().ok()?;
+        // footprint(1) scales its unit per process: "8017 KB" / "1138 MB"
+        let unit = it.next().unwrap_or("MB");
+        Some(match unit {
+            "KB" => v / 1024.0,
+            "GB" => v * 1024.0,
+            _ => v,
+        })
     })
     .unwrap_or(0.0)
 }

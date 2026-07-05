@@ -3,6 +3,7 @@ pub mod apfs_vm_clone;
 pub mod config;
 pub mod container_android;
 pub mod db;
+pub mod density_scheduler;
 pub mod error;
 pub mod exec;
 pub mod fast_boot;

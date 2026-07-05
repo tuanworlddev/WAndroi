@@ -40,6 +40,14 @@ if [ -b /dev/zram0 ]; then
   mkswap /dev/zram0 >/dev/null 2>&1 && swapon -p 100 /dev/zram0 2>/dev/null \
     && echo "ZRAM_ON=$(cat /sys/block/zram0/comp_algorithm 2>/dev/null | grep -o '\[.*\]')"
 fi
+# RAM-density tuning (research ram-density-50): make small allocations healthy.
+# swappiness 180 = prefer zram over cache-thrash (kernel doc: >100 is sane for
+# in-memory swap); page-cluster 0 = single-page swap-ins (zram has no seek);
+# THP never = no khugepaged churn, no 2MB-page dirty amplification.
+sysctl -w vm.swappiness=180 >/dev/null 2>&1
+sysctl -w vm.page-cluster=0 >/dev/null 2>&1
+echo never > /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null
+echo "MEMTUNE_OK swappiness=$(cat /proc/sys/vm/swappiness) thp=$(grep -o '\[.*\]' /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null)"
 
 echo "PHASE net"
 # Networking was brought up in the initramfs before switch_root (Debian has no
@@ -52,6 +60,23 @@ echo "GUEST_IP=$IP"
 echo "PHASE waydroid-config"
 [ -d /var/lib/waydroid/images ] || waydroid init -s VANILLA
 [ -f /var/lib/waydroid/lxc/waydroid/config ] || waydroid upgrade -o 2>&1 | tail -2
+# Self-adaptive low-RAM mode: small VMs get Android-Go-class props (lmkd low-ram
+# kill profile + tight dalvik heaps). Waydroid merges waydroid_base.prop into
+# Android's boot props. Idempotent; 1024+ MB VMs are untouched.
+MEMKB=$(awk '/MemTotal/{print $2}' /proc/meminfo)
+WBP=/var/lib/waydroid/waydroid_base.prop
+if [ -f "$WBP" ] && [ "$MEMKB" -lt 950000 ] && ! grep -q ro.config.low_ram "$WBP"; then
+  cat >> "$WBP" <<'PROPS'
+ro.config.low_ram=true
+dalvik.vm.heapstartsize=5m
+dalvik.vm.heapgrowthlimit=64m
+dalvik.vm.heapsize=128m
+dalvik.vm.heapmaxfree=8m
+dalvik.vm.heapminfree=512k
+dalvik.vm.jit.codecachesize=0
+PROPS
+  echo "LOWRAM_PROPS_INJECTED memkb=$MEMKB"
+fi
 sed -i 's/cgroup:ro/cgroup:rw:force/' /var/lib/waydroid/lxc/waydroid/config
 grep -q dev/hw_random /var/lib/waydroid/lxc/waydroid/config || \
   echo 'lxc.mount.entry = /dev/hwrng dev/hw_random none bind,create=file,optional 0 0' >> /var/lib/waydroid/lxc/waydroid/config
@@ -202,6 +227,13 @@ if [ -e /dev/vsock ] && socat -V 2>/dev/null | grep -qi vsock; then
   # works without the macOS Local-Network permission (host connects localhost)
   nohup socat VSOCK-LISTEN:5900,fork TCP:127.0.0.1:5900 >/dev/null 2>&1 &
   echo "VSOCK_VNC_UP"
+  # Root exec channel for the host (drop_caches, cgroup memory.reclaim, clock
+  # resync, quiesce control). A programmatic pipe (NO pty) straight to sh:
+  # the host writes a command line, reads stdout+stderr back. vsock is host-only
+  # by construction; still a dev/research feature — gate behind a helper flag
+  # before any public build.
+  nohup socat VSOCK-LISTEN:5959,fork EXEC:'/bin/sh',stderr >/dev/null 2>&1 &
+  echo "VSOCK_EXEC_UP"
 fi
 ss -ltn 2>/dev/null | grep -q ':5555' && echo "VM_5555_LISTENING"
 echo "ANDROID_ADB=$IP:5555"
@@ -247,7 +279,6 @@ nohup setpriv --reuid=1000 --regid=1000 --init-groups \
   wayvnc --max-fps 60 0.0.0.0 5900 >/tmp/wayvnc.log 2>&1 &
 sleep 3
 echo "WAYVNC=$(ss -ltn 2>/dev/null | grep -q ':5900' && echo UP || echo DOWN)"
-abc_marker
 echo "=== START_DONE ==="
 
 # Supervisor: the adb bridge (socat proxy + Android's adbd) and the display
@@ -271,10 +302,17 @@ while true; do
     fi
   fi
   CLK_LAST=$(date +%s)
+  # Adaptive quiesce (ram-density-50): with no ESTABLISHED client on adb/VNC
+  # (vsock bridges create local TCP conns to $AIP:5555 / 127.0.0.1:5900, so ss
+  # sees both transports), stretch the loop to 60 s and skip the `waydroid
+  # shell` probes — each probe spawns lxc-attach (CPU × N instances) and
+  # re-touches guest pages, keeping them too warm for the host compressor.
+  ACT=$(ss -tn state established 2>/dev/null | grep -cE ':5555|:5900')
+  if [ "$ACT" -eq 0 ]; then SLEEP=60; else SLEEP=10; fi
   if ! pgrep -f "socat TCP-LISTEN:5555" >/dev/null 2>&1; then
     nohup socat TCP-LISTEN:5555,fork,reuseaddr TCP:"$AIP":5555 >/dev/null 2>&1 &
   fi
-  if ! waydroid shell -- ss -ltn 2>/dev/null | grep -q ':5555'; then
+  if [ "$ACT" -gt 0 ] && ! waydroid shell -- ss -ltn 2>/dev/null | grep -q ':5555'; then
     waydroid shell -- setprop service.adb.tcp.port 5555 2>/dev/null
     waydroid shell -- start adbd 2>/dev/null
   fi
@@ -298,5 +336,5 @@ while true; do
       env -i HOME=/home/wl XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 \
       wayvnc --max-fps 60 0.0.0.0 5900 >/tmp/wayvnc.log 2>&1 &
   fi
-  sleep 10
+  sleep "$SLEEP"
 done

@@ -34,6 +34,7 @@ pub fn run() {
             commands::devices::clone_device,
             commands::devices::clone_device_bulk,
             commands::devices::get_host_resources,
+            commands::devices::get_density_status,
             commands::snapshot::has_snapshot,
             commands::snapshot::save_instance_snapshot,
             commands::snapshot::restore_instance_snapshot,

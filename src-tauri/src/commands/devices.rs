@@ -4,8 +4,9 @@ use tauri::{AppHandle, Emitter, Manager};
 use super::sdk::AppState;
 use crate::core::container_android;
 use crate::core::db::{Instance, InstanceUpdate, NewInstance};
+use crate::core::density_scheduler::{self, DensityPolicy, MemFacts};
 use crate::core::error::{Error, Result};
-use crate::core::{sync_manager, vnc_video};
+use crate::core::{microvm, sync_manager, vnc_video};
 
 /// Notify the frontend that the instance list changed; it re-fetches.
 fn emit_changed(app: &AppHandle) {
@@ -453,5 +454,31 @@ pub fn get_host_resources(state: tauri::State<'_, AppState>) -> Result<HostResou
         cpu_cores,
         running_instances: running.len() as u32,
         reserved_ram_mb: reserved,
+    })
+}
+
+/// Density read-out for the UI: how many live Android instances the host can
+/// hold right now vs how many are running, plus the raw memory facts and the
+/// governor verdict. Read-only — it never parks or wakes anything (the
+/// density_scheduler engine's pure `plan` handles that once a background loop
+/// is wired). See docs/research/ram-density-50.md.
+#[derive(Serialize)]
+pub struct DensityStatus {
+    pub capacity: usize,
+    pub live: usize,
+    pub can_promote: bool,
+    pub mem: MemFacts,
+}
+
+#[tauri::command]
+pub fn get_density_status() -> Result<DensityStatus> {
+    let mem = MemFacts::read_live();
+    let policy = DensityPolicy::default();
+    let live = microvm::list().iter().filter(|v| v.running).count();
+    Ok(DensityStatus {
+        capacity: density_scheduler::hot_set_capacity(&mem, &policy),
+        live,
+        can_promote: density_scheduler::can_promote(&mem, &policy),
+        mem,
     })
 }

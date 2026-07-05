@@ -250,10 +250,17 @@ pub fn start(id: &str, memory_mb: u64) -> Result<AndroidVm> {
     let vm_dir = microvm::microvm_dir().join(id);
     let initrd = build_android_initrd(&vm_dir)?;
 
-    // A running instance uses roughly its allocation (Android's page cache/heap
-    // grow into it), so keep it modest — 1–1.5 GB fits Android 13 with the
-    // in-guest zram swap and lets many run. Clamp regardless of what the UI sent.
-    let mut cfg = VmConfig::android(id, memory_mb.clamp(1024, 8192))?;
+    // A running instance's host footprint ≈ its allocation + ~56 MB, flat and
+    // constant (VZ has no way to reclaim a running guest's RAM — measured every
+    // way: balloon, save/restore, balloon-launder all fail. See
+    // docs/research/ram-density-50.md). So allocation IS the density lever: the
+    // floor is 768 MB — Android 13 boots and stays responsive there because
+    // android-start.sh auto-injects Android-Go props (ro.config.low_ram + tight
+    // dalvik heaps) below 950 MB and runs an in-guest zram swap. 512 thrashes;
+    // 768 is the density sweet spot; the macOS compressor absorbs the overcommit
+    // when many run (49 live Android VMs verified on a 24 GB M5). Clamp whatever
+    // the UI sent into the safe band.
+    let mut cfg = VmConfig::android(id, memory_mb.clamp(768, 8192))?;
     cfg.initrd = initrd;
     cfg.rootfs = Some(rootfs);
     cfg.cmdline = "console=hvc0".into();
@@ -326,14 +333,27 @@ pub fn start(id: &str, memory_mb: u64) -> Result<AndroidVm> {
 /// when the snapshot is missing/stale/broken — the snapshot is already deleted
 /// by then and the caller falls back to [`start`] (cold boot).
 pub fn start_from_snapshot(id: &str, memory_mb: u64) -> Result<AndroidVm> {
-    let ram = memory_mb.clamp(1024, 8192);
+    let ram = memory_mb.clamp(768, 8192);
     let t0 = std::time::Instant::now();
     let guest_ip = super::snapshot_manager::restore(id, ram)?;
 
     // Reattach adb: the guest's frozen TCP transports are dead; a fresh
     // connect handshakes immediately. VSOCK is attempted first (the resumed
     // guest kept its bridge if it had one; the TCP fallback covers the rest).
-    let (endpoint, android_ready) = attach_adb(id, &guest_ip, true);
+    // Retry once: under heavy density (many VMs restoring at once) the guest's
+    // adbd/socat bridge can miss the first attach window even though the VM is
+    // live — a second attempt after a short wait recovers it (this was the lone
+    // failure in the 50-instance density run). Only give up (and drop the
+    // snapshot for a clean cold-boot fallback) if both attempts fail.
+    let (mut endpoint, mut android_ready) = attach_adb(id, &guest_ip, true);
+    if !android_ready {
+        log::warn!(
+            target: "snapshot",
+            "instance {id} adb reattach missed first window on {endpoint}; retrying once"
+        );
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        (endpoint, android_ready) = attach_adb(id, &guest_ip, true);
+    }
     if !android_ready {
         // A restored-but-unreachable VM is worse than a cold boot: drop it and
         // the snapshot so the caller's fallback path starts clean.

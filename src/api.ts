@@ -100,6 +100,27 @@ export interface HostResources {
 export const getHostResources = () =>
   invoke<HostResources>("get_host_resources");
 
+// Density read-out: how many live Android instances the host can hold now vs
+// how many are running, plus the governor verdict. Backed by the
+// density_scheduler engine (docs/research/ram-density-50.md). Read-only.
+export interface MemFacts {
+  total_mb: number;
+  free_mb: number;
+  free_pct: number;
+  swap_used_mb: number;
+  pressure: "normal" | "warn" | "critical";
+}
+
+export interface DensityStatus {
+  capacity: number;
+  live: number;
+  can_promote: boolean;
+  mem: MemFacts;
+}
+
+export const getDensityStatus = () =>
+  invoke<DensityStatus>("get_density_status");
+
 // ---- Settings ----
 
 export const getSettings = () => invoke<Record<string, string>>("get_settings");
