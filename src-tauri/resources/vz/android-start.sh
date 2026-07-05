@@ -31,6 +31,15 @@ echo +cpu +memory +pids +cpuset +io > /sys/fs/cgroup/cgroup.subtree_control 2>/d
 # binderfs
 mkdir -p /dev/binderfs
 mount -t binder none /dev/binderfs 2>/dev/null && echo "BINDERFS_OK"
+# zram swap (research D3): compressed swap-in-RAM lets the VZ balloon deflate
+# the guest harder — cold pages compress ~3-4x instead of pinning host RAM.
+# Guarded: only on kernels built with CONFIG_ZRAM (/dev/zram0 exists).
+if [ -b /dev/zram0 ]; then
+  echo lzo-rle > /sys/block/zram0/comp_algorithm 2>/dev/null
+  echo 1024M > /sys/block/zram0/disksize 2>/dev/null
+  mkswap /dev/zram0 >/dev/null 2>&1 && swapon -p 100 /dev/zram0 2>/dev/null \
+    && echo "ZRAM_ON=$(cat /sys/block/zram0/comp_algorithm 2>/dev/null | grep -o '\[.*\]')"
+fi
 
 echo "PHASE net"
 # Networking was brought up in the initramfs before switch_root (Debian has no
