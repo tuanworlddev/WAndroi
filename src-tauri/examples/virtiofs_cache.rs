@@ -5,14 +5,12 @@
 //! The measurement hinges on macOS's split of `vm_stat` into **file-backed**
 //! pages (the UBC — where the virtio-fs host server's file reads land; shared
 //! across VMs iff the vnode is shared) and **anonymous** pages (each VM's guest
-//! RAM allocation — never shared). So:
-//!   - VM#1 reads 500 MB over virtio-fs → file-backed +~500 MB (host UBC),
-//!     anonymous +~500 MB (guest cached its own copy).
-//!   - VM#2 reads the SAME host files → if the UBC is shared, file-backed grows
-//!     ~0; anonymous still +~500 MB (VM#2's own guest copy).
-//! The file-backed delta on VM#2 is the yes/no answer. A control run points VM#2
-//! at a DIFFERENT host dir with identical bytes (different vnodes) to prove the
-//! metric detects non-sharing.
+//! RAM allocation — never shared). So VM#1 reading 500 MB over virtio-fs grows
+//! both file-backed (host UBC) and anonymous (guest's own copy) by ~500 MB;
+//! VM#2 reading the SAME host files grows anonymous again but file-backed only
+//! if the UBC is not shared. The file-backed delta on VM#2 is the yes/no answer.
+//! A control run points VM#2 at a DIFFERENT host dir with identical bytes
+//! (different vnodes) to prove the metric detects non-sharing.
 //!
 //! Each reader VM mounts the share, reads every file to force it into cache,
 //! prints READ_DONE, then idles so the host can measure it live.
