@@ -9,7 +9,7 @@
 //!
 //! Run: cargo run --example vsock_adb
 
-use std::path::PathBuf;
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -67,7 +67,7 @@ fn latency(ep: &str, n: usize) -> (f64, f64) {
 }
 
 /// Push/pull `payload` and return (push_mbps, pull_mbps).
-fn throughput(ep: &str, payload: &PathBuf, bytes: u64) -> (f64, f64) {
+fn throughput(ep: &str, payload: &Path, bytes: u64) -> (f64, f64) {
     let remote = "/data/local/tmp/wandroid-bench.bin";
     let t = Instant::now();
     let (ok_push, out) = adb(&["-s", ep, "push", payload.to_str().unwrap(), remote]);

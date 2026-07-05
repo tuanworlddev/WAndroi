@@ -251,9 +251,9 @@ pub fn start(id: &str, memory_mb: u64) -> Result<AndroidVm> {
     let initrd = build_android_initrd(&vm_dir)?;
 
     // A running instance uses roughly its allocation (Android's page cache/heap
-    // grow into it), so keep it modest — 2 GB fits Android 13 and lets many run.
-    // Clamp to a sane range regardless of what the UI sent.
-    let mut cfg = VmConfig::android(id, memory_mb.clamp(1536, 8192))?;
+    // grow into it), so keep it modest — 1–1.5 GB fits Android 13 with the
+    // in-guest zram swap and lets many run. Clamp regardless of what the UI sent.
+    let mut cfg = VmConfig::android(id, memory_mb.clamp(1024, 8192))?;
     cfg.initrd = initrd;
     cfg.rootfs = Some(rootfs);
     cfg.cmdline = "console=hvc0".into();

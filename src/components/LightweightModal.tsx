@@ -21,7 +21,9 @@ export default function LightweightModal({ onClose }: { onClose: () => void }) {
   const [available, setAvailable] = useState<boolean | null>(null);
   const [provisioned, setProvisioned] = useState<boolean | null>(null);
   const [name, setName] = useState("Light Device");
-  const [ramGb, setRamGb] = useState(2);
+  // Default 1.5 GB: with the in-guest zram swap, Android 13 idles comfortably
+  // and the host pays ~0.5 GB less per instance than the old 2 GB default.
+  const [ramMb, setRamMb] = useState(1536);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ pct: number; msg: string } | null>(
     null,
@@ -47,10 +49,12 @@ export default function LightweightModal({ onClose }: { onClose: () => void }) {
     };
   }, []);
 
-  // Each instance is capped at a 2 GB VM allocation; Android grows into it
-  // under use, so budget ~2 GB each and keep headroom for macOS.
+  // An instance costs about its allocation + ~256 MB of VZ overhead (same
+  // formula as the backend's reserved-RAM estimate); keep ~2 GB for macOS.
   const capacity =
-    freeMb != null ? Math.max(0, Math.floor((freeMb - 2000) / 2000)) : null;
+    freeMb != null
+      ? Math.max(0, Math.floor((freeMb - 2000) / (ramMb + 256)))
+      : null;
 
   const provision = async () => {
     setBusy(true);
@@ -70,7 +74,7 @@ export default function LightweightModal({ onClose }: { onClose: () => void }) {
   const create = async () => {
     setBusy(true);
     try {
-      await createMicrovmInstance(name.trim() || "Light Device", ramGb * 1024);
+      await createMicrovmInstance(name.trim() || "Light Device", ramMb);
       notify("success", `Created lightweight instance "${name.trim()}"`);
       onClose();
     } catch (e) {
@@ -159,25 +163,41 @@ export default function LightweightModal({ onClose }: { onClose: () => void }) {
                 autoFocus
               />
             </label>
-            <label className="block text-sm">
+            <div className="block text-sm">
               <span className="mb-1 block text-gray-600 dark:text-gray-300">
-                RAM: {ramGb} GB
+                RAM:{" "}
+                {ramMb % 1024 === 0
+                  ? `${ramMb / 1024} GB`
+                  : `${(ramMb / 1024).toFixed(1)} GB`}
               </span>
-              <input
-                type="range"
-                min={2}
-                max={6}
-                step={1}
-                value={ramGb}
-                onChange={(e) => setRamGb(Number(e.target.value))}
-                className="w-full accent-emerald-600"
-              />
-              <span className="text-xs text-gray-400">
-                Capped per instance; 2 GB fits Android 13 and lets the most run
-                at once. Storage is the shared 16 GB base image (not
+              <div className="flex gap-1.5">
+                {[
+                  { mb: 1024, label: "1 GB · saver" },
+                  { mb: 1536, label: "1.5 GB · default" },
+                  { mb: 2048, label: "2 GB" },
+                  { mb: 4096, label: "4 GB" },
+                ].map((p) => (
+                  <button
+                    key={p.mb}
+                    type="button"
+                    onClick={() => setRamMb(p.mb)}
+                    className={`rounded-md border px-2 py-1 text-xs transition-colors ${
+                      ramMb === p.mb
+                        ? "border-emerald-600 bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+                        : "border-gray-300 text-gray-500 hover:border-gray-400 dark:border-gray-700"
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              <span className="mt-1 block text-xs text-gray-400">
+                Compressed swap (zram) inside the device keeps low-RAM instances
+                stable — 1–1.5 GB is enough for most apps and lets the most
+                devices run at once. Storage is the shared 16 GB base image (not
                 per-device).
               </span>
-            </label>
+            </div>
             <div className="flex justify-end gap-2">
               <Button onClick={onClose} disabled={busy}>
                 Cancel

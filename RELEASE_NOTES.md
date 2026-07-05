@@ -1,5 +1,46 @@
 # WAndroid Release Notes
 
+## 0.4.0 — Instant Lightweight devices (snapshots, VSOCK, fast I/O)
+
+All numbers measured live on an Apple M5 / macOS 26.5; methodology in
+`docs/research/breakthrough-performance.md`.
+
+### ~1-second device starts (suspend/resume snapshots)
+- **Stopping a Lightweight device now suspends it to a snapshot; the next
+  start resumes the exact machine state — memory, apps, screen — in about a
+  second** (measured 0.9–1.0 s to a working adb; 39× faster than the 36 s
+  cold boot). Toggle: Settings → "Fast snapshots (Lightweight)", default on.
+- First-ever start still cold-boots, then saves a snapshot in the
+  background automatically; a changed kernel/boot stack or RAM setting
+  invalidates old snapshots safely (restore refuses + falls back to a clean
+  boot). Instance cards show "⚡ Snapshot ready" while stopped.
+- The guest clock resyncs itself after a resume (HTTP-date based).
+
+### adb over VSOCK
+- Lightweight adb now rides a direct host↔guest VSOCK channel (TCP fallback
+  for old kernels): immune to NAT DHCP IP churn — endpoints no longer break
+  when the VM's IP changes — and `adb push` runs ~4× faster (427 vs
+  102 MB/s measured). The transport in use is logged per instance.
+- The app also self-heals the adb server: macOS can deny a long-lived adb
+  server's local-network sockets ("No route to host" while the guest pings
+  fine); attach now restarts the server once when that happens.
+
+### Faster disk I/O + leaner instances
+- Instance disks run with relaxed host sync (`--disk-sync none`):
+  fsync-heavy Android I/O (SQLite everywhere) is ~15× faster. Instances are
+  disposable APFS clones, so a host crash costs nothing a re-clone can't
+  restore; the shared base image keeps full-sync provisioning.
+- New RAM presets for Lightweight devices — 1 GB · saver / **1.5 GB ·
+  default** / 2 GB / 4 GB — backed by in-guest zram compressed swap (new
+  kernel). Measured host footprint ≈ allocation + ~50 MB, so the new
+  default saves ~0.5 GB per instance vs the old 2 GB.
+- Guest kernel 6.12.95: + virtio-fs, vsock, zram (lzo-rle/zstd).
+
+### Notes
+- Memory ballooning was researched and is a dead end on macOS 26.5 (the
+  guest cooperates; VZ never returns the pages) — documented in
+  known-limitations; lower allocations + zram are the supported density path.
+
 ## 0.3.0 — Embedded display & device experience (V1.1 + V1.3)
 
 ### Embedded display (V1.1)

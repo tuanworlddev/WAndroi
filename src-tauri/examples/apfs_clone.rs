@@ -3,12 +3,12 @@
 //!
 //! Run: cargo run --example apfs_clone
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use wandroid_lib::core_api::{apfs_vm_clone, microvm, provisioning};
 
-fn du_mb(p: &PathBuf) -> f64 {
+fn du_mb(p: &Path) -> f64 {
     // Actual allocated blocks (sparse/COW aware), not logical size.
     let out = std::process::Command::new("/usr/bin/du")
         .args(["-k", p.to_str().unwrap()])

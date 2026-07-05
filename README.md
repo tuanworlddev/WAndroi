@@ -33,18 +33,30 @@ WAndroid runs Android two ways; pick per instance when you create one:
 |---|---|---|
 | Engine | Android Emulator (QEMU) | Waydroid Android in a VZ Linux microVM |
 | Google Play | ✅ yes | ❌ no (GApps-free) |
-| Host RAM / instance | ~2–4 GB | **~1–2 GB (2 GB cap)** |
+| Host RAM / instance | ~2–4 GB | **~1.1–1.6 GB** (1.5 GB default + zram) |
 | GPU | host-accelerated | software |
-| Boot | ~30 s | ~25–30 s |
+| Boot | ~30 s | **~1 s resume** (snapshot) · ~35 s first boot |
+| adb transport | emulator console | **VSOCK** (TCP fallback) |
 | First use | ready | one-time base provisioning (~20–40 min) |
 
 The lightweight engine boots real Android 13 (LineageOS) on a self-built,
 binder-enabled kernel under macOS Virtualization.framework, and connects
-over adb-over-TCP — so a microVM instance is an ordinary adb device and
-**every feature below works with it unchanged**. It's the density path:
-many lightweight instances fit where one standard emulator would. Create
-one from **Instances → New lightweight** (the first one provisions a shared
-base image; each instance after is an instant copy-on-write clone).
+over adb — preferring a **VSOCK** channel (no NAT/DHCP dependency, ~4×
+faster pushes) with TCP fallback — so a microVM instance is an ordinary adb
+device and **every feature below works with it unchanged**. It's the
+density path: many lightweight instances fit where one standard emulator
+would. Create one from **Instances → New lightweight** (the first one
+provisions a shared base image; each instance after is an instant
+copy-on-write clone).
+
+Stopping a Lightweight device suspends it to a **snapshot** (Settings →
+Fast snapshots, default on): the next start restores the exact machine
+state — memory, apps, screen — in about a second instead of a full boot.
+Measured on an M5: restore 0.9–1.0 s to a working adb (**39× faster** than
+the 36 s cold boot); `adb push` 427 MB/s over VSOCK vs 102 MB/s over NAT
+TCP; instance-disk fsync 15× via relaxed host sync (instances are
+disposable APFS clones — a host crash costs nothing that a re-clone can't
+restore). Numbers + methodology: `docs/research/breakthrough-performance.md`.
 
 ## Features
 

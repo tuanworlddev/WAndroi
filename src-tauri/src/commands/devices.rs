@@ -158,9 +158,10 @@ pub async fn create_microvm_instance(
             resolution_width: 1024,
             resolution_height: 608,
             dpi: 220,
-            // The VZ VM allocation (clamped at boot). Default 2 GB keeps the
-            // host footprint down so many instances fit.
-            ram_mb: ram_mb.unwrap_or(2048).clamp(1536, 8192) as i64,
+            // The VZ VM allocation (clamped at boot). Default 1.5 GB — the
+            // in-guest zram swap keeps low-RAM instances stable, so the host
+            // pays less per instance and more of them fit.
+            ram_mb: ram_mb.unwrap_or(1536).clamp(1024, 8192) as i64,
             cpu_cores: 2,
         })?;
         emit_changed(&app);
