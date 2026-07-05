@@ -198,6 +198,10 @@ fi
 if [ -e /dev/vsock ] && socat -V 2>/dev/null | grep -qi vsock; then
   nohup socat VSOCK-LISTEN:5555,fork TCP:$AIP:5555 >/dev/null 2>&1 &
   echo "VSOCK_ADB_UP"
+  # same for the display: vsock:5900 → wayvnc, so the embedded display also
+  # works without the macOS Local-Network permission (host connects localhost)
+  nohup socat VSOCK-LISTEN:5900,fork TCP:127.0.0.1:5900 >/dev/null 2>&1 &
+  echo "VSOCK_VNC_UP"
 fi
 ss -ltn 2>/dev/null | grep -q ':5555' && echo "VM_5555_LISTENING"
 echo "ANDROID_ADB=$IP:5555"
@@ -278,6 +282,10 @@ while true; do
   if [ -e /dev/vsock ] && ! pgrep -f "socat VSOCK-LISTEN:5555" >/dev/null 2>&1; then
     socat -V 2>/dev/null | grep -qi vsock &&
       nohup socat VSOCK-LISTEN:5555,fork TCP:"$AIP":5555 >/dev/null 2>&1 &
+  fi
+  if [ -e /dev/vsock ] && ! pgrep -f "socat VSOCK-LISTEN:5900" >/dev/null 2>&1; then
+    socat -V 2>/dev/null | grep -qi vsock &&
+      nohup socat VSOCK-LISTEN:5900,fork TCP:127.0.0.1:5900 >/dev/null 2>&1 &
   fi
   # NOTE: do NOT re-run `waydroid show-full-ui` here. It's a one-shot command
   # that returns after asking Waydroid to show the full UI (the window then stays

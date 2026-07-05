@@ -77,7 +77,26 @@ pub async fn start_screen_stream(
         // re-encoded to JPEG frames (packet kind 4) for the frontend canvas.
         if state.engine_of(&instance_id)? == "microvm" {
             let vm_ip = state.microvm_ip_of(&instance_id)?;
-            let handle = vnc_video::start_stream(&instance_id, &vm_ip, move |event| {
+            // Prefer a vsock-forwarded localhost endpoint: connecting to the
+            // guest IP needs the macOS Local-Network permission, which an
+            // (ad-hoc re-signed) app bundle can silently lose — EHOSTUNREACH
+            // "No route to host" while the guest is fine. vsock doesn't touch
+            // the IP stack at all; the guest bridges vsock:5900 → wayvnc.
+            let mut candidates = Vec::new();
+            if let Ok(inst) = state.db.get_instance(&instance_id) {
+                let ctl = crate::core::microvm::ctl_sock_path(&inst.avd_name);
+                if ctl.exists() {
+                    if let Ok(port) = crate::core::vsock_adb_proxy::pick_free_port() {
+                        if let Ok(ep) =
+                            crate::core::vsock_adb_proxy::start_forward(&ctl, port, 5900)
+                        {
+                            candidates.push(ep);
+                        }
+                    }
+                }
+            }
+            candidates.push(format!("{vm_ip}:5900"));
+            let handle = vnc_video::start_stream(&instance_id, &candidates, move |event| {
                 let message = match event {
                     VncEvent::Session { width, height } => {
                         let mut payload = Vec::with_capacity(8);

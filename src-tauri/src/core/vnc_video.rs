@@ -22,8 +22,6 @@ use std::time::{Duration, Instant};
 
 use super::error::{Error, Result};
 
-const VNC_PORT: u16 = 5900;
-
 /// Events surfaced to the frontend (mirrors scrcpy_video::StreamEvent shape but
 /// carries JPEG frames instead of H.264).
 pub enum VncEvent {
@@ -56,7 +54,9 @@ struct Shared {
 
 pub struct VncHandle {
     pub instance_id: String,
-    pub vm_ip: String,
+    /// The endpoint the stream actually connected through (vsock-forwarded
+    /// localhost or `<vm_ip>:5900`).
+    pub addr: String,
     /// Write half of the RFB socket for input events (a clone of the reader's).
     input: Mutex<TcpStream>,
     shared: Arc<Shared>,
@@ -151,9 +151,9 @@ fn be_u32(b: &[u8]) -> u32 {
     u32::from_be_bytes([b[0], b[1], b[2], b[3]])
 }
 
-/// Perform the RFB 3.8 handshake and return (socket, width, height).
-fn handshake(vm_ip: &str) -> Result<(TcpStream, u16, u16)> {
-    let addr = format!("{vm_ip}:{VNC_PORT}");
+/// Perform the RFB 3.8 handshake against `addr` (`host:port`) and return
+/// (socket, width, height).
+fn handshake(addr: &str) -> Result<(TcpStream, u16, u16)> {
     let mut sock = TcpStream::connect_timeout(
         &addr
             .parse()
@@ -162,6 +162,10 @@ fn handshake(vm_ip: &str) -> Result<(TcpStream, u16, u16)> {
     )
     .map_err(|e| Error::Other(format!("connect wayvnc {addr}: {e}")))?;
     sock.set_nodelay(true).ok();
+    // A vsock-forwarded localhost port accepts instantly even when the guest
+    // side is dead (the bridge connects lazily) — bound the handshake reads so
+    // a dead candidate fails fast instead of hanging the stream start.
+    sock.set_read_timeout(Some(Duration::from_secs(8))).ok();
 
     // 1. ProtocolVersion.
     let ver = read_exact(&mut sock, 12).map_err(io_err)?;
@@ -239,6 +243,8 @@ fn handshake(vm_ip: &str) -> Result<(TcpStream, u16, u16)> {
     }
     sock.write_all(&se).map_err(io_err)?;
 
+    // Streaming reads block until the next frame — remove the handshake bound.
+    sock.set_read_timeout(None).ok();
     Ok((sock, width, height))
 }
 
@@ -254,16 +260,36 @@ fn request_update(sock: &mut TcpStream, incremental: bool, w: u16, h: u16) -> st
     sock.flush()
 }
 
-/// Start a VNC stream against the guest's wayvnc. Spawns a reader thread that
-/// emits `VncEvent`s; returns a handle registered under `instance_id`.
+/// Start a VNC stream against the guest's wayvnc, trying `candidates`
+/// (`host:port`) in order — the vsock-forwarded localhost endpoint first (no
+/// macOS Local-Network permission involved), then the guest IP over TCP.
+/// Spawns a reader thread that emits `VncEvent`s; returns a handle registered
+/// under `instance_id`.
 pub fn start_stream(
     instance_id: &str,
-    vm_ip: &str,
+    candidates: &[String],
     on_event: impl Fn(VncEvent) + Send + Sync + 'static,
 ) -> Result<Arc<VncHandle>> {
     stop_stream(instance_id); // replace any previous session
 
-    let (mut sock, mut width, mut height) = handshake(vm_ip)?;
+    let mut attempt: Option<(TcpStream, u16, u16, &str)> = None;
+    let mut last_err: Option<Error> = None;
+    for addr in candidates {
+        match handshake(addr) {
+            Ok((s, w, h)) => {
+                log::info!(target: "vnc", "{instance_id}: streaming via {addr}");
+                attempt = Some((s, w, h, addr));
+                break;
+            }
+            Err(e) => {
+                log::warn!(target: "vnc", "{instance_id}: candidate {addr} failed: {e}");
+                last_err = Some(e);
+            }
+        }
+    }
+    let (mut sock, mut width, mut height, addr) = attempt.ok_or_else(|| {
+        last_err.unwrap_or_else(|| Error::Other("no VNC endpoint available".into()))
+    })?;
     let input_clone = sock.try_clone().map_err(io_err)?;
 
     let shared = Arc::new(Shared {
@@ -276,7 +302,7 @@ pub fn start_stream(
     });
     let handle = Arc::new(VncHandle {
         instance_id: instance_id.to_string(),
-        vm_ip: vm_ip.to_string(),
+        addr: addr.to_string(),
         input: Mutex::new(input_clone),
         shared: shared.clone(),
     });
