@@ -1,10 +1,24 @@
-# WAndroid — Final Report (v0.3.0: V1.1 Embedded Display + V1.3 Device Experience)
+# WAndroid — Final Report
 
 **Product:** WAndroid — self-contained Android emulator manager with embedded
 low-latency display. Users install a DMG; no SDK, no Java, nothing else.
 **Platform:** macOS Apple Silicon (ARM64)
-**Stack:** Tauri 2 · Rust · React 19 + TypeScript + Tailwind 4 · SQLite · scrcpy v4.0 protocol · WebCodecs
+**Stack:** Tauri 2 · Rust · React 19 + TypeScript + Tailwind 4 · SQLite · scrcpy v4.0 protocol · WebCodecs · VZ microVM
 **Built & verified on:** Apple M5, 24 GB RAM, macOS 26.5.1
+
+> **v0.4.0 — Instant Lightweight devices.** The microVM engine gained
+> suspend/resume snapshots (stop→save, start→**~1 s restore**, 37-59×), adb +
+> display over **VSOCK** (no NAT/DHCP dependency; 4.2× faster push; survives a
+> lost macOS Local-Network grant), `--disk-sync none` (**15×** fsync I/O), and
+> a **1.5 GB default + zram**. Live-verified at farm scale (10 instances,
+> **0/10 failures**) and on the real GUI (3 devices streaming at once). Full
+> architecture: **`docs/microvm-engine.md`**; measured research:
+> `docs/research/breakthrough-performance.md`; details below and in
+> `RELEASE_NOTES.md`.
+
+---
+
+## v0.3.0 deliverables (Embedded Display + Device Experience)
 
 ## Deliverables status
 

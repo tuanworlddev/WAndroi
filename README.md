@@ -56,7 +56,8 @@ Measured on an M5: restore 0.9–1.0 s to a working adb (**39× faster** than
 the 36 s cold boot); `adb push` 427 MB/s over VSOCK vs 102 MB/s over NAT
 TCP; instance-disk fsync 15× via relaxed host sync (instances are
 disposable APFS clones — a host crash costs nothing that a re-clone can't
-restore). Numbers + methodology: `docs/research/breakthrough-performance.md`.
+restore). How the whole engine works: **`docs/microvm-engine.md`**; measured
+numbers + methodology: `docs/research/breakthrough-performance.md`.
 
 ## Features
 
