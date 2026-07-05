@@ -81,11 +81,21 @@ bash scripts/config \\
   --enable DRM --enable DRM_VKMS --enable DRM_GEM_SHMEM_HELPER \\
   --enable DMABUF_HEAPS --enable DMABUF_HEAPS_SYSTEM \\
   --enable FUSE_FS --enable FUSE_PASSTHROUGH --enable QUOTA \\
-  --enable QFMT_V2 --enable TMPFS_XATTR --enable TMPFS_POSIX_ACL
+  --enable QFMT_V2 --enable TMPFS_XATTR --enable TMPFS_POSIX_ACL \\
+  --enable VIRTIO_FS \\
+  --enable VSOCKETS --enable VSOCKETS_DIAG \\
+  --enable VIRTIO_VSOCKETS --enable VIRTIO_VSOCKETS_COMMON \\
+  --enable ZRAM --enable ZSMALLOC \\
+  --enable ZRAM_BACKEND_LZO --enable ZRAM_BACKEND_ZSTD \\
+  --enable CRYPTO_LZO --enable CRYPTO_ZSTD
 make olddefconfig >/dev/null 2>&1
 grep -q CONFIG_ANDROID_BINDER_IPC=y .config || { echo CONFIG_FAIL; poweroff -f; }
 grep -q CONFIG_DRM_VKMS=y .config || { echo VKMS_CONFIG_FAIL; poweroff -f; }
 grep -q CONFIG_FUSE_FS=y .config || { echo FUSE_CONFIG_FAIL; poweroff -f; }
+grep -q CONFIG_VIRTIO_FS=y .config || { echo VIRTIOFS_CONFIG_FAIL; poweroff -f; }
+grep -q CONFIG_VSOCKETS=y .config || { echo VSOCK_CONFIG_FAIL; poweroff -f; }
+grep -q CONFIG_VIRTIO_VSOCKETS=y .config || { echo VSOCK_VIRTIO_CONFIG_FAIL; poweroff -f; }
+grep -q CONFIG_ZRAM=y .config || { echo ZRAM_CONFIG_FAIL; poweroff -f; }
 make -j\$(nproc) Image 2>&1 | tail -2
 IMG=arch/arm64/boot/Image
 [ -f \$IMG ] || { echo KERNEL_BUILD_FAIL; poweroff -f; }
@@ -99,8 +109,12 @@ chmod +x "$work/init"
 ( cd "$work" && find . | cpio -o -H newc 2>/dev/null | gzip -9 > "$here/kbuild.gz" )
 rm -rf "$work"
 
+# 8 GB / 8 vCPUs: plenty for a kernel compile, and leaves headroom for any
+# user VMs already running on a 24 GB host (was 12288 / all cores).
+BUILDER_RAM_MB=${BUILDER_RAM_MB:-8192}
+BUILDER_CPUS=${BUILDER_CPUS:-8}
 echo "· running builder VM (compiles the kernel; ~30-50 min; log: $here/kbuild.log)"
-./wandroid-vz guest-kernel kbuild.gz 12288 "$(sysctl -n hw.ncpu)" "console=hvc0" "$recv" > "$here/kbuild.log" 2>&1
+./wandroid-vz guest-kernel kbuild.gz "$BUILDER_RAM_MB" "$BUILDER_CPUS" "console=hvc0" "$recv" > "$here/kbuild.log" 2>&1
 
 grep -q IMAGE_SHIPPED "$here/kbuild.log" || { echo "build failed — see $here/kbuild.log" >&2; exit 1; }
 ./extract-built-kernel.sh "$recv" "$here/guest-kernel-android"

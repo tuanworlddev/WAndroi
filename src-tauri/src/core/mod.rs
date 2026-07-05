@@ -1,4 +1,5 @@
 pub mod adb;
+pub mod apfs_vm_clone;
 pub mod avd;
 pub mod clipboard_sync;
 pub mod config;
@@ -8,6 +9,7 @@ pub mod downloader;
 pub mod emulator_manager;
 pub mod error;
 pub mod exec;
+pub mod fast_boot;
 pub mod images;
 pub mod logging;
 pub mod microvm;

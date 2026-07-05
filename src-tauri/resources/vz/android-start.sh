@@ -182,6 +182,14 @@ if command -v socat >/dev/null; then
   nohup socat TCP-LISTEN:5555,fork,reuseaddr TCP:$AIP:5555 >/dev/null 2>&1 &
   echo "SOCAT_PROXY_UP"
 fi
+# adb over VSOCK (research D4): bridge guest vsock:5555 → Android adbd. Immune
+# to NAT DHCP IP churn (no IP involved); the host side is the VZ helper's
+# `vsock-listen` TCP forwarder. Guarded: needs the vsock-enabled kernel
+# (/dev/vsock) and a vsock-capable socat — silently skipped otherwise.
+if [ -e /dev/vsock ] && socat -V 2>/dev/null | grep -qi vsock; then
+  nohup socat VSOCK-LISTEN:5555,fork TCP:$AIP:5555 >/dev/null 2>&1 &
+  echo "VSOCK_ADB_UP"
+fi
 ss -ltn 2>/dev/null | grep -q ':5555' && echo "VM_5555_LISTENING"
 echo "ANDROID_ADB=$IP:5555"
 
@@ -240,6 +248,11 @@ while true; do
   if ! waydroid shell -- ss -ltn 2>/dev/null | grep -q ':5555'; then
     waydroid shell -- setprop service.adb.tcp.port 5555 2>/dev/null
     waydroid shell -- start adbd 2>/dev/null
+  fi
+  # revive the vsock adb bridge alongside the TCP one (same guard as at boot)
+  if [ -e /dev/vsock ] && ! pgrep -f "socat VSOCK-LISTEN:5555" >/dev/null 2>&1; then
+    socat -V 2>/dev/null | grep -qi vsock &&
+      nohup socat VSOCK-LISTEN:5555,fork TCP:"$AIP":5555 >/dev/null 2>&1 &
   fi
   # NOTE: do NOT re-run `waydroid show-full-ui` here. It's a one-shot command
   # that returns after asking Waydroid to show the full UI (the window then stays
