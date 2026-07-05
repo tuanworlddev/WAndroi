@@ -42,7 +42,7 @@ fn main() {
 
     println!("[3/4] VNC stream (start_screen_stream microVM path)…");
     let (tx, rx) = mpsc::channel();
-    let handle = vnc_video::start_stream(id, &ip, move |ev| {
+    let handle = vnc_video::start_stream(id, &[format!("{ip}:5900")], move |ev| {
         if let VncEvent::Frame { jpeg } = ev {
             let _ = tx.send(jpeg);
         }
