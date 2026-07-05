@@ -41,6 +41,11 @@ pub struct VmConfig {
     /// virtio-blk rootfs (created on demand). Persists guest state.
     pub rootfs: Option<PathBuf>,
     pub cmdline: String,
+    /// Extra helper flags appended after the positional args (`--ctl <sock>`,
+    /// `--state-dir <dir>`, `--disk-sync none`, …). Empty for callers that
+    /// predate them — the helper's 5/6-arg form is unchanged.
+    #[serde(default)]
+    pub extra_args: Vec<String>,
 }
 
 impl VmConfig {
@@ -55,6 +60,7 @@ impl VmConfig {
             initrd,
             rootfs: None,
             cmdline: "console=hvc0 quiet".into(),
+            extra_args: Vec::new(),
         })
     }
 
@@ -91,6 +97,7 @@ impl VmConfig {
             initrd,
             rootfs: None,
             cmdline: "console=hvc0 quiet".into(),
+            extra_args: Vec::new(),
         })
     }
 }
@@ -126,6 +133,14 @@ fn registry() -> &'static Mutex<std::collections::HashMap<String, Arc<VmHandle>>
 
 pub fn microvm_dir() -> PathBuf {
     paths::data_dir().join("microvm")
+}
+
+/// Deterministic helper control-socket path for a VM id. Lives in the OS temp
+/// dir because AF_UNIX `sun_path` is 104 bytes on macOS and the app-data path
+/// is too long; deterministic so snapshot/vsock code can find a running VM's
+/// socket without extra registry state.
+pub fn ctl_sock_path(id: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("wvz-{id}.sock"))
 }
 
 /// Bundled VZ helper.
@@ -286,6 +301,7 @@ pub fn start(config: &VmConfig) -> Result<VmStatus> {
     if let Some(rootfs) = &config.rootfs {
         cmd.arg(rootfs);
     }
+    cmd.args(&config.extra_args);
     // stdout = guest console → log file (we tail it for IP); stdin null.
     let log_err = log.try_clone()?;
     let mut child = cmd

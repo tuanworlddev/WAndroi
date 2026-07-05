@@ -257,6 +257,21 @@ pub fn start(id: &str, memory_mb: u64) -> Result<AndroidVm> {
     cfg.initrd = initrd;
     cfg.rootfs = Some(rootfs);
     cfg.cmdline = "console=hvc0".into();
+    // Helper extensions for instance VMs:
+    // - --ctl + --state-dir: control socket (pause/save/vsock) + persisted
+    //   MAC/machine-id, the plumbing snapshots and vsock adb ride on.
+    // - --disk-sync none: instance disks are DISPOSABLE (recreatable clones of
+    //   the base), so guest fsync stops forcing an APFS flush of the backing
+    //   image — measured 108 → 1667 ops/s on Android's fsync-heavy I/O. A host
+    //   crash may lose recent writes; base provisioning keeps full sync.
+    cfg.extra_args = vec![
+        "--ctl".into(),
+        microvm::ctl_sock_path(id).to_string_lossy().into_owned(),
+        "--state-dir".into(),
+        vm_dir.join("vzstate").to_string_lossy().into_owned(),
+        "--disk-sync".into(),
+        "none".into(),
+    ];
 
     // Stagger: wait for a boot slot so we don't boot too many at once and
     // thrash host RAM. Held through boot, released when this returns.
