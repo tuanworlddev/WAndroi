@@ -23,11 +23,25 @@ emulator). Current limitations:
   binder/binderfs/ext4/overlay/bridge/netfilter built in). Build it with
   `resources/vz/build-kernel-android.sh`. If it's absent, the lightweight
   option is disabled in the UI.
-- **adb bridge robustness.** The host reaches Android via a `socat` TCP
-  proxy in the VM (VM `:5555` → the Waydroid LXC netns). Many rapid adb
-  commands can still wedge it and hang `adb`. The app auto-reconnects
-  (`adb disconnect`+`connect`) when a device reads offline. (A more robust
-  bridge is a future improvement.)
+- **adb transport.** The app prefers **adb over VSOCK** (a direct host↔guest
+  channel: no NAT/DHCP dependency, ~4× faster `adb push`) and falls back to
+  the `socat` TCP proxy (VM `:5555` → the Waydroid LXC netns) on kernels
+  without vsock. Note macOS can deny a *long-lived* adb server's
+  local-network sockets ("No route to host" while the guest pings fine) —
+  the app restarts the adb server once automatically when attach stalls.
+- **Suspend/resume snapshots trade disk for time.** With "Fast snapshots"
+  on (default), stopping a Lightweight device saves its machine state
+  (~0.5 GB per instance) so the next start resumes in about a second. The
+  guest clock is resynced automatically after resume (needs internet); a
+  changed kernel/boot stack or RAM setting invalidates the snapshot and the
+  next start falls back to a full boot. Instance disks also run with relaxed
+  host sync (`--disk-sync none`) — a **host** crash/power loss can lose
+  recent writes in an instance (instances are recreatable clones; the shared
+  base image is always provisioned with full sync).
+- **Memory ballooning does not reclaim host RAM** on macOS 26.5 — the guest
+  cooperates but VZ never returns the pages (verified by footprint A/B).
+  Lower per-instance RAM (with the in-guest zram swap that's now enabled) is
+  the supported way to raise density.
 - **Embedded Display streams through VNC/JPEG for microVM.** Lightweight
   devices can live-stream in the Display grid, but they use in-guest VNC
   frames re-encoded as JPEG rather than scrcpy/H.264. Expect higher CPU use

@@ -287,10 +287,17 @@ pub fn start(id: &str, memory_mb: u64) -> Result<AndroidVm> {
         // a plain Linux guest; the watcher flips booted on "=== START_DONE ===".
         match microvm::wait_booted(id, 240) {
             Ok(vm) => {
-                let endpoint = vm.guest_ip.as_ref().map(|ip| format!("{ip}:5555"));
-                let android_ready = match &endpoint {
-                    Some(ep) => adb_connect(ep).is_ok(),
-                    None => false,
+                // Prefer adb over VSOCK when the guest advertised its bridge
+                // (immune to NAT DHCP IP churn; ~4x faster pushes), else TCP.
+                let vsock_up = std::fs::read_to_string(vm_dir.join("console.log"))
+                    .map(|t| t.contains("VSOCK_ADB_UP"))
+                    .unwrap_or(false);
+                let (endpoint, android_ready) = match vm.guest_ip.as_deref() {
+                    Some(ip) => {
+                        let (ep, ready) = attach_adb(id, ip, vsock_up);
+                        (Some(ep), ready)
+                    }
+                    None => (None, false),
                 };
                 if android_ready {
                     if let Some(ep) = &endpoint {
@@ -322,14 +329,11 @@ pub fn start_from_snapshot(id: &str, memory_mb: u64) -> Result<AndroidVm> {
     let ram = memory_mb.clamp(1024, 8192);
     let t0 = std::time::Instant::now();
     let guest_ip = super::snapshot_manager::restore(id, ram)?;
-    let endpoint = format!("{guest_ip}:5555");
 
     // Reattach adb: the guest's frozen TCP transports are dead; a fresh
-    // connect handshakes immediately. Retries cover the post-restore ARP
-    // window, plus one adb-server restart at half-time — a long-lived adb
-    // server can get its local-network connects denied by macOS
-    // (EHOSTUNREACH) while the guest is fine; a fresh server heals it.
-    let android_ready = wait_adb_boot_completed(&endpoint, std::time::Duration::from_secs(20));
+    // connect handshakes immediately. VSOCK is attempted first (the resumed
+    // guest kept its bridge if it had one; the TCP fallback covers the rest).
+    let (endpoint, android_ready) = attach_adb(id, &guest_ip, true);
     if !android_ready {
         // A restored-but-unreachable VM is worse than a cold boot: drop it and
         // the snapshot so the caller's fallback path starts clean.

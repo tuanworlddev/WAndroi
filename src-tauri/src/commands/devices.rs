@@ -422,6 +422,11 @@ pub async fn stop_instance(app: AppHandle, id: String) -> Result<Instance> {
                     log::warn!(target: "snapshot", "suspend of {} failed ({e}); stopping cold", inst.avd_name);
                 }
             }
+            // Drop the adb transport by its STORED serial — with vsock it is
+            // 127.0.0.1:<port>, which container stop (ip-based) can't know.
+            if let Some(serial) = &inst.adb_serial {
+                let _ = container_android::adb_disconnect(serial);
+            }
             container_android::stop(&inst.avd_name);
             vnc_video::stop_stream(&id);
             let updated = state.db.update_instance(
@@ -482,6 +487,9 @@ pub async fn force_stop_instance(app: AppHandle, id: String) -> Result<Instance>
         let state = app.state::<AppState>();
         let inst = state.db.get_instance(&id)?;
         if inst.engine_type == "microvm" {
+            if let Some(serial) = &inst.adb_serial {
+                let _ = container_android::adb_disconnect(serial);
+            }
             container_android::stop(&inst.avd_name);
             vnc_video::stop_stream(&id);
             let updated = state.db.update_instance(
@@ -524,6 +532,9 @@ pub async fn stop_all_instances(app: AppHandle) -> Result<()> {
         for inst in state.db.list_instances()? {
             if inst.status == "running" || inst.status == "booting" {
                 if inst.engine_type == "microvm" {
+                    if let Some(serial) = &inst.adb_serial {
+                        let _ = container_android::adb_disconnect(serial);
+                    }
                     container_android::stop(&inst.avd_name);
                     vnc_video::stop_stream(&inst.id);
                 } else if let Some(serial) = &inst.adb_serial {

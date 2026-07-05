@@ -58,10 +58,11 @@ fn main() {
     let t_restore = t.elapsed();
     let ep2 = vm2.adb_endpoint.clone().expect("endpoint");
     println!(
-        "    restored in {:.0} ms · {ep2}",
+        "    restored in {:.0} ms · {ep2} (cold ep was {ep})",
         t_restore.as_secs_f64() * 1000.0
     );
-    assert_eq!(ep, ep2, "same MAC → same DHCP IP expected");
+    // Endpoints may differ by design: vsock endpoints are 127.0.0.1:<port>
+    // per-run; the VM's own IP is stable (same MAC → same DHCP lease).
 
     // ---- verify the resumed Android actually works -----------------------------
     let shot = adb_ok(&ep2, &["shell", "screencap", "-p", "/dev/null"]);

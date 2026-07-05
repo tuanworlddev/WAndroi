@@ -250,7 +250,23 @@ echo "=== START_DONE ==="
 # server (wayvnc) + full-UI window can die under load, stranding the device with
 # no recovery. Keep them all alive.
 WD_DBUS="$(cat /tmp/wd.dbus 2>/dev/null)"
+CLK_LAST=$(date +%s)
 while true; do
+  # Clock guard: a VZ snapshot restore resumes this loop with the clock frozen
+  # at save time (Android shares the kernel clock, so its time is wrong by the
+  # whole suspend). A jump in the loop cadence (>60 s for a 10 s loop) means we
+  # were suspended — resync from an HTTP Date header (no ntp tooling needed).
+  CLK_NOW=$(date +%s)
+  if [ $((CLK_NOW - CLK_LAST)) -gt 60 ]; then
+    HDR=$(curl -fsI -m 5 http://connectivitycheck.gstatic.com/generate_204 2>/dev/null \
+      | sed -n 's/^[Dd]ate: //p' | tr -d '\r')
+    [ -z "$HDR" ] && HDR=$(wget -qS -T 5 -O /dev/null http://connectivitycheck.gstatic.com/generate_204 2>&1 \
+      | sed -n 's/^ *[Dd]ate: //p' | head -1 | tr -d '\r')
+    if [ -n "$HDR" ] && date -us "$HDR" >/dev/null 2>&1; then
+      echo "CLOCK_RESYNC to: $HDR"
+    fi
+  fi
+  CLK_LAST=$(date +%s)
   if ! pgrep -f "socat TCP-LISTEN:5555" >/dev/null 2>&1; then
     nohup socat TCP-LISTEN:5555,fork,reuseaddr TCP:"$AIP":5555 >/dev/null 2>&1 &
   fi
